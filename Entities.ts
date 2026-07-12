@@ -1,5 +1,5 @@
-import {formatPhoneNumber, formatUrl} from "voxmate/utility/strings";
-import {IYouTubeVideo} from "voxmate/voxmate";
+import {formatPhoneNumber, formatUrl} from "@voxmate/voxmate/utility/strings";
+import {IYouTubeVideo} from "@voxmate/voxmate";
 import {RollActivity} from "./RollActivity";
 
 export abstract class Entity {

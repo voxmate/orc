@@ -1,5 +1,5 @@
 import {Activity, IActivityConstructor, ItemName, Sayable} from "./orc";
-import voxmate, {Actor, IPrompt, UserInput, Sound} from "voxmate/voxmate";
+import voxmate, {Actor, IPrompt, UserInput, Sound} from "@voxmate/voxmate";
 import {
     IActivityDeclaration,
     IPickVisitOptions,

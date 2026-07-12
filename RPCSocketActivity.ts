@@ -1,5 +1,5 @@
 import {ISocketPacketHandler, SocketActivity, SocketConnection, SocketError} from "./SocketActivity";
-import {ControllablePromise, currentTimeMillis} from "voxmate/utility/common";
+import {ControllablePromise, currentTimeMillis} from "@voxmate/voxmate/utility/common";
 
 import {
     CancellationToken,

@@ -1,4 +1,4 @@
-import {RecordingId, voxmate} from "voxmate/voxmate";
+import {RecordingId, voxmate} from "@voxmate/voxmate";
 
 const USER_DOOR_BASE = "https://platform.voxmate.com/user/voxlet/";
 const DEFAULT_MAX_UPLOAD_BYTES = 32 * 1024 * 1024;

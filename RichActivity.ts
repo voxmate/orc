@@ -1,6 +1,6 @@
 import {IStringEditFieldConfig, RollActivity} from "./RollActivity";
 import {Activity, CascadeEnd, Sayable} from "./orc";
-import {ControllablePromise} from "voxmate/utility/common";
+import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {
     AnyFunction,
     IHttpResult,
@@ -12,7 +12,7 @@ import {
     ScannedText,
     Sound,
     voxmate
-} from "voxmate/voxmate";
+} from "@voxmate/voxmate";
 import {PickerRejectedInput} from "./pickers";
 import {RolodexEntryBuilder} from "./rolodex";
 import {AsyncTask} from "./types";

@@ -1,4 +1,4 @@
-import {Gesture} from "voxmate/voxmate";
+import {Gesture} from "@voxmate/voxmate";
 
 export interface INavGridLocation {
     i: number;

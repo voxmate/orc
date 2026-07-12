@@ -1,4 +1,4 @@
-import {voxmate, type IHttpResult} from "voxmate/voxmate";
+import {voxmate, type IHttpResult} from "@voxmate/voxmate";
 
 const PLATFORM_BACKEND_BASE = "https://platform.voxmate.com/b/";
 const DEFAULT_BRANCH = "main";

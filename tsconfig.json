@@ -8,9 +8,9 @@
 		"ignoreDeprecations": "6.0",
 		"noEmit": true,
 		"paths": {
-			"voxmate/voxmate": ["../common/voxmate"],
-			"voxmate/types": ["../common/types"],
-			"voxmate/utility/*": ["../common/utility/*"]
+			"@voxmate/voxmate": ["../common/voxmate"],
+			"@voxmate/voxmate/types": ["../common/types"],
+			"@voxmate/voxmate/utility/*": ["../common/utility/*"]
 		},
 		"lib": ["es2017"]
 	},

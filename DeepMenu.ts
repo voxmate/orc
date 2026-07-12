@@ -1,8 +1,8 @@
 import {IActivityConstructor, IActivityOptions} from "./orc";
 import {PickVisitItemsLocal} from "./pickers";
-import {IPrompt} from "voxmate/voxmate";
+import {IPrompt} from "@voxmate/voxmate";
 import {RollActivity} from "./RollActivity";
-import {shuffleArray} from "voxmate/utility/random";
+import {shuffleArray} from "@voxmate/voxmate/utility/random";
 
 export interface IMenuItemBase<T> {
     name: string | IPrompt;

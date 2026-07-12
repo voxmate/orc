@@ -1,4 +1,4 @@
-import {Actor, Gesture, HapticSignal, IPrompt, ISpeechOptions, UserInput, Sound} from "voxmate/voxmate";
+import {Actor, Gesture, HapticSignal, IPrompt, ISpeechOptions, UserInput, Sound} from "@voxmate/voxmate";
 import {Activity, IActivityConstructor, ISayItem, ItemName, Sayable} from "./orc";
 
 type Picked<T> = (item: T) => Promise<any>

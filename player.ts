@@ -1,8 +1,8 @@
 import {IActivityOptions, SimpleSayable} from "./orc";
-import voxmate, {Actor, Gesture, IAudioResult, IPlayerStatus, Sound} from "voxmate/voxmate";
-import {randomId} from "voxmate/utility/random";
-import {formatDuration} from "voxmate/utility/strings";
-import {TimerHandle} from "voxmate/types";
+import voxmate, {Actor, Gesture, IAudioResult, IPlayerStatus, Sound} from "@voxmate/voxmate";
+import {randomId} from "@voxmate/voxmate/utility/random";
+import {formatDuration} from "@voxmate/voxmate/utility/strings";
+import {TimerHandle} from "@voxmate/voxmate/types";
 
 import {RolodexEntryBuilder} from "./rolodex";
 import {RollActivity} from "./RollActivity";

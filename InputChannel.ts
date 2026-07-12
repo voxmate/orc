@@ -1,6 +1,6 @@
-import {ControllablePromise} from "voxmate/utility/common";
-import {removeArrayElement} from "voxmate/utility/array";
-import type {DeregisterFunction, UserInput} from "voxmate/voxmate";
+import {ControllablePromise} from "@voxmate/voxmate/utility/common";
+import {removeArrayElement} from "@voxmate/voxmate/utility/array";
+import type {DeregisterFunction, UserInput} from "@voxmate/voxmate";
 
 export const HALT_SENTINEL = Symbol("HALT");
 

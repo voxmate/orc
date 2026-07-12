@@ -1,6 +1,6 @@
 import {RollActivity} from "./RollActivity";
 import {Rolodex, RolodexEntryBuilder} from "./rolodex";
-import {KeyKind, Sound, VoiceInputMode} from "voxmate/voxmate";
+import {KeyKind, Sound, VoiceInputMode} from "@voxmate/voxmate";
 import {PickerRejectedInput} from "./pickers";
 
 type Slot = {

@@ -1,6 +1,6 @@
-import voxmate, {ISocketEvent, ISocketInfo, SocketEventKind, SocketId, SocketState, Sound} from "voxmate/voxmate";
+import voxmate, {ISocketEvent, ISocketInfo, SocketEventKind, SocketId, SocketState, Sound} from "@voxmate/voxmate";
 import {RichActivity} from "./RichActivity";
-import {ControllablePromise} from "voxmate/utility/common";
+import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {Activity} from "./orc";
 
 export interface ISocketPacketHandler {

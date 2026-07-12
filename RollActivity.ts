@@ -10,11 +10,11 @@ import voxmate, {
     Sound,
     VoxmatePermission,
     VoxmatePermissionManifest, KeyPressUserInput
-} from "voxmate/voxmate";
-import {ControllablePromise, toArray} from "voxmate/utility/common";
-import {arrayToText} from "voxmate/utility/array";
+} from "@voxmate/voxmate";
+import {ControllablePromise, toArray} from "@voxmate/voxmate/utility/common";
+import {arrayToText} from "@voxmate/voxmate/utility/array";
 import {Entity, PhoneNumberEntity, URLEntity, YoutubeVideoEntity} from "./Entities";
-import {timeFromNow} from "voxmate/utility/time";
+import {timeFromNow} from "@voxmate/voxmate/utility/time";
 
 export type PermissionRequest = {
     [perm in VoxmatePermission]?: string

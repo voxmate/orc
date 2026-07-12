@@ -1,6 +1,6 @@
 import {RollActivity} from "../RollActivity";
 import {INavGridLocation, NavGrid} from "./NavGrid";
-import voxmate, {Gesture, UserInput, Sound} from "voxmate/voxmate";
+import voxmate, {Gesture, UserInput, Sound} from "@voxmate/voxmate";
 
 export abstract class NavigatorActivity<T = any> extends RollActivity<T> {
     private readonly ng: NavGrid;

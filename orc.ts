@@ -19,12 +19,12 @@ import {
     voxmate,
     VoxmateFeature,
     VoxmatePermission
-} from "voxmate/voxmate";
+} from "@voxmate/voxmate";
 
-import {ControllablePromise, toArray} from "voxmate/utility/common";
-import {removeArrayElement} from "voxmate/utility/array";
-import {IDict} from "voxmate/utility/types";
-import {zoning} from "voxmate/utility/zone";
+import {ControllablePromise, toArray} from "@voxmate/voxmate/utility/common";
+import {removeArrayElement} from "@voxmate/voxmate/utility/array";
+import {IDict} from "@voxmate/voxmate/utility/types";
+import {zoning} from "@voxmate/voxmate/utility/zone";
 import {AsyncAction} from "./types";
 import {HALT_SENTINEL, INPUT_REPLAY_TTL_MS, InputChannel} from "./InputChannel";
 

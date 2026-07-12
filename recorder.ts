@@ -1,5 +1,5 @@
 import {Activity, Sayable} from "./orc";
-import voxmate, {Actor, Gesture, RecordingId, UserInput, VoiceInputMode} from "voxmate/voxmate";
+import voxmate, {Actor, Gesture, RecordingId, UserInput, VoiceInputMode} from "@voxmate/voxmate";
 import {SimpleResourcePlayer} from "./player";
 import {IEditFieldConfig, RollActivity} from "./RollActivity";
 

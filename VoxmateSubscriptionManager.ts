@@ -1,5 +1,5 @@
 import {RichActivity} from "./RichActivity";
-import voxmate, {Sound, SubscriptionOffer, SubscriptionStatus} from "voxmate/voxmate";
+import voxmate, {Sound, SubscriptionOffer, SubscriptionStatus} from "@voxmate/voxmate";
 
 export class VoxmateSubscriptionManager extends RichActivity {
 

@@ -1,7 +1,7 @@
 import {RPCSocketActivity, subscribe} from "./RPCSocketActivity";
-import {ControllablePromise, currentTimeMillis} from "voxmate/utility/common";
+import {ControllablePromise, currentTimeMillis} from "@voxmate/voxmate/utility/common";
 import {CancellationToken, GameRoomConstants, GameRoomStatus} from "./RPCUtility";
-import {DeregisterFunction, Gesture, Sound} from "voxmate/voxmate";
+import {DeregisterFunction, Gesture, Sound} from "@voxmate/voxmate";
 import {Activity} from "./orc";
 import {RollActivity} from "./RollActivity";
 

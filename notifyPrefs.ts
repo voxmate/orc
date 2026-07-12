@@ -1,4 +1,4 @@
-import {voxmate} from "voxmate/voxmate";
+import {voxmate} from "@voxmate/voxmate";
 
 const USER_DOOR_BASE = "https://platform.voxmate.com/user/voxlet/";
 

@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, test, vi} from "vitest";
-import type {UserInput} from "voxmate/voxmate";
+import type {UserInput} from "@voxmate/voxmate";
 import {HALT_SENTINEL, INPUT_REPLAY_TTL_MS, InputChannel} from "./InputChannel";
 
 function mk(seq: number, kind: UserInput["kind"] = "gesture", origin: number = Date.now()): UserInput {

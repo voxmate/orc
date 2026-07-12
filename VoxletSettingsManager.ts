@@ -1,7 +1,7 @@
 import {RichActivity} from "./RichActivity";
-import {Sound} from "voxmate/voxmate";
+import {Sound} from "@voxmate/voxmate";
 import {Rolodex, RolodexEntryBuilder} from "./rolodex";
-import {IDict} from "voxmate/utility/types";
+import {IDict} from "@voxmate/voxmate/utility/types";
 
 export type VoxletFieldType = {
     type: "switch",
