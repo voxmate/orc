@@ -1,0 +1,79 @@
+import {voxmate, type IHttpResult} from "voxmate/voxmate";
+
+const PLATFORM_BACKEND_BASE = "https://platform.voxmate.com/b/";
+const DEFAULT_BRANCH = "main";
+const SHA_HEADER = "x-voxmate-sha";
+
+let updateCheckRequested = false;
+
+export type ClientFor<C extends abstract new (...a: any[]) => any> = {
+    [K in keyof InstanceType<C> as InstanceType<C>[K] extends (i: any) => Promise<any> ? K : never]: InstanceType<C>[K]
+};
+
+export class BackendCallError extends Error {
+    constructor(readonly status: number, override readonly message: string) {
+        super(message);
+    }
+}
+
+export function useBackend<C extends abstract new (...a: any[]) => any>(branch: string = DEFAULT_BRANCH): ClientFor<C> {
+    const ident = voxmate.system.reflection.getVoxletManifest().ident;
+    const script = `${tenantNameOf(ident)}@${branch}`;
+    return new Proxy({} as ClientFor<C>, {
+        get(_target, action) {
+            if (typeof action !== "string")
+                return undefined;
+            return (input: unknown) => dispatch(script, action, input);
+        }
+    });
+}
+
+function tenantNameOf(ident: string): string {
+    return ident.startsWith("system:") ? ident.slice("system:".length) : ident;
+}
+
+async function dispatch(script: string, action: string, input: unknown): Promise<unknown> {
+    const envelope = JSON.stringify({action: action, input: input === undefined ? {} : input});
+    const response = await voxmate.http.request(PLATFORM_BACKEND_BASE + script, "POST", envelope, {});
+    detectBackendSkew(response);
+    if (response.code >= 200 && response.code < 300)
+        return response.isValidJson ? JSON.parse(response.content!) : null;
+    throw new BackendCallError(response.code, errorOf(response.content));
+}
+
+function detectBackendSkew(response: IHttpResult): void {
+    if (updateCheckRequested)
+        return;
+    const stamp = headerValueOf(response, SHA_HEADER);
+    if (stamp === null)
+        return;
+    const signature = voxmate.system.reflection.getVoxletManifest().signature;
+    if (!signature || stamp === signature)
+        return;
+    updateCheckRequested = true;
+    voxmate.system.requestVoxletUpdateCheck();
+}
+
+function headerValueOf(response: IHttpResult, name: string): string | null {
+    const headers = response.headers ?? {};
+    for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === name) {
+            const values = headers[key];
+            if (values && values.length > 0)
+                return values[0];
+        }
+    }
+    return null;
+}
+
+function errorOf(content: string | null): string {
+    if (content) {
+        try {
+            const parsed = JSON.parse(content);
+            if (parsed && typeof parsed.error === "string")
+                return parsed.error;
+        } catch (e) {
+        }
+    }
+    return "backend call failed";
+}

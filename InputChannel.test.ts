@@ -1,0 +1,420 @@
+import {afterEach, beforeEach, describe, expect, test, vi} from "vitest";
+import type {UserInput} from "voxmate/voxmate";
+import {HALT_SENTINEL, INPUT_REPLAY_TTL_MS, InputChannel} from "./InputChannel";
+
+function mk(seq: number, kind: UserInput["kind"] = "gesture", origin: number = Date.now()): UserInput {
+    return {sequence: seq, isInterrupt: false, kind, origin} as unknown as UserInput;
+}
+
+async function flush(): Promise<void> {
+    for (let i = 0; i < 4; ++i)
+        await Promise.resolve();
+}
+
+function track<T>(promise: Promise<T>): { value?: T; reason?: unknown; done: boolean } {
+    const state: { value?: T; reason?: unknown; done: boolean } = {done: false};
+    promise.then(
+        v => {
+            state.value = v;
+            state.done = true;
+        },
+        r => {
+            state.reason = r;
+            state.done = true;
+        }
+    );
+    return state;
+}
+
+describe("rendezvous (last-consumer-wins)", () => {
+
+    test("a waiting consumer receives the next input", async () => {
+        const ch = new InputChannel();
+        const awaiter = track(ch.next());
+        const ui = mk(1);
+
+        expect(ch.input(ui)).toBe(true);
+        await flush();
+
+        expect(awaiter.value).toBe(ui);
+    });
+
+    test("a fresh next() orphans the previous awaiter; input goes to the newest", async () => {
+        const ch = new InputChannel();
+        const orphaned = track(ch.next());
+        const current = track(ch.next());
+        const ui = mk(1);
+
+        ch.input(ui);
+        await flush();
+
+        expect(current.value).toBe(ui);
+        expect(orphaned.done).toBe(false);
+    });
+
+    test("input with no awaiter is buffered and reported delivered", async () => {
+        const ch = new InputChannel();
+        const ui = mk(1);
+
+        expect(ch.input(ui)).toBe(true);
+
+        const replay = track(ch.next());
+        await flush();
+        expect(replay.value).toBe(ui);
+    });
+
+    test("the buffer is depth-1, latest-wins", async () => {
+        const ch = new InputChannel();
+        ch.input(mk(1));
+        const latest = mk(2);
+        ch.input(latest);
+
+        const first = track(ch.next());
+        await flush();
+        expect(first.value).toBe(latest);
+
+        const second = track(ch.next());
+        await flush();
+        expect(second.done).toBe(false);
+    });
+});
+
+describe("buffer freshness TTL", () => {
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    test("a buffered input replays when consumed within the TTL", async () => {
+        vi.setSystemTime(0);
+        const ch = new InputChannel();
+        const ui = mk(1);
+        ch.input(ui);
+
+        vi.setSystemTime(INPUT_REPLAY_TTL_MS - 1);
+        const replay = track(ch.next());
+        await flush();
+        expect(replay.value).toBe(ui);
+    });
+
+    test("a buffered input is dropped once the TTL has elapsed", async () => {
+        vi.setSystemTime(0);
+        const ch = new InputChannel();
+        ch.input(mk(1));
+
+        vi.setSystemTime(INPUT_REPLAY_TTL_MS);
+        const stale = track(ch.next());
+        await flush();
+        expect(stale.done).toBe(false);
+
+        const fresh = mk(2);
+        ch.input(fresh);
+        await flush();
+        expect(stale.value).toBe(fresh);
+    });
+
+    test("consuming a stale buffer clears it", async () => {
+        vi.setSystemTime(0);
+        const ch = new InputChannel();
+        ch.input(mk(1));
+
+        vi.setSystemTime(INPUT_REPLAY_TTL_MS + 1000);
+        track(ch.next());
+        await flush();
+
+        vi.setSystemTime(INPUT_REPLAY_TTL_MS + 1000);
+        const again = track(ch.next());
+        await flush();
+        expect(again.done).toBe(false);
+    });
+});
+
+describe("release identity-guard", () => {
+
+    test("releasing the current awaiter frees the channel", async () => {
+        const ch = new InputChannel();
+        const awaiter = ch.next();
+        const tracked = track(awaiter);
+
+        ch.release(awaiter);
+        const ui = mk(1);
+        expect(ch.input(ui)).toBe(true);
+        await flush();
+
+        expect(tracked.done).toBe(false);
+
+        const next = track(ch.next());
+        await flush();
+        expect(next.value).toBe(ui);
+    });
+
+    test("releasing a stale awaiter is a no-op", async () => {
+        const ch = new InputChannel();
+        const stale = ch.next();
+        const current = track(ch.next());
+
+        ch.release(stale);
+        const ui = mk(1);
+        ch.input(ui);
+        await flush();
+
+        expect(current.value).toBe(ui);
+    });
+});
+
+describe("taps (LIFO claiming)", () => {
+
+    test("a matching tap claims the input; nothing reaches the awaiter or buffer", async () => {
+        const ch = new InputChannel();
+        const awaiter = track(ch.next());
+        const claimed: UserInput[] = [];
+        ch.tap(() => true, ui => claimed.push(ui));
+
+        const ui = mk(1);
+        expect(ch.input(ui)).toBe(true);
+        await flush();
+
+        expect(claimed).toEqual([ui]);
+        expect(awaiter.done).toBe(false);
+
+        const next = track(ch.next());
+        await flush();
+        expect(next.done).toBe(false);
+    });
+
+    test("the last-registered matching tap wins (LIFO)", () => {
+        const ch = new InputChannel();
+        const order: string[] = [];
+        ch.tap(() => true, () => order.push("first"));
+        ch.tap(() => true, () => order.push("second"));
+
+        ch.input(mk(1));
+
+        expect(order).toEqual(["second"]);
+    });
+
+    test("a non-matching tap is skipped; input flows to the rendezvous", async () => {
+        const ch = new InputChannel();
+        const awaiter = track(ch.next());
+        const claimed: UserInput[] = [];
+        ch.tap(ui => ui.kind === "keyPress", ui => claimed.push(ui));
+
+        const gesture = mk(1, "gesture");
+        ch.input(gesture);
+        await flush();
+
+        expect(claimed).toEqual([]);
+        expect(awaiter.value).toBe(gesture);
+    });
+
+    test("deregistering a tap restores flow to the rendezvous", async () => {
+        const ch = new InputChannel();
+        const claimed: UserInput[] = [];
+        const untap = ch.tap(() => true, ui => claimed.push(ui));
+
+        ch.input(mk(1));
+        untap();
+
+        const awaiter = track(ch.next());
+        const ui = mk(2);
+        ch.input(ui);
+        await flush();
+
+        expect(claimed).toHaveLength(1);
+        expect(awaiter.value).toBe(ui);
+    });
+});
+
+describe("observers (non-claiming)", () => {
+
+    test("an observer sees the input without claiming it", async () => {
+        const ch = new InputChannel();
+        const seen: UserInput[] = [];
+        ch.observe(ui => seen.push(ui));
+        const awaiter = track(ch.next());
+
+        const ui = mk(1);
+        ch.input(ui);
+        await flush();
+
+        expect(seen).toEqual([ui]);
+        expect(awaiter.value).toBe(ui);
+    });
+
+    test("all observers fire, and fire even when a tap claims the input", () => {
+        const ch = new InputChannel();
+        const seen: string[] = [];
+        ch.observe(() => seen.push("a"));
+        ch.observe(() => seen.push("b"));
+        ch.tap(() => true, () => void 0);
+
+        ch.input(mk(1));
+
+        expect(seen).toEqual(["a", "b"]);
+    });
+
+    test("a deregistered observer stops firing", () => {
+        const ch = new InputChannel();
+        let count = 0;
+        const unobserve = ch.observe(() => count++);
+
+        ch.input(mk(1));
+        unobserve();
+        ch.input(mk(2));
+
+        expect(count).toBe(1);
+    });
+});
+
+describe("dispose", () => {
+
+    test("a live awaiter rejects with HALT on dispose", async () => {
+        const ch = new InputChannel();
+        const awaiter = track(ch.next());
+
+        ch.dispose();
+        await flush();
+
+        expect(awaiter.reason).toBe(HALT_SENTINEL);
+    });
+
+    test("next() on a disposed channel rejects with HALT", async () => {
+        const ch = new InputChannel();
+        ch.dispose();
+
+        const awaiter = track(ch.next());
+        await flush();
+        expect(awaiter.reason).toBe(HALT_SENTINEL);
+    });
+
+    test("input() on a disposed channel is dropped and reported undelivered", () => {
+        const ch = new InputChannel();
+        ch.dispose();
+
+        expect(ch.input(mk(1))).toBe(false);
+    });
+
+    test("dispose clears taps and observers", () => {
+        const ch = new InputChannel();
+        let tapped = 0;
+        let observed = 0;
+        ch.tap(() => true, () => tapped++);
+        ch.observe(() => observed++);
+
+        ch.dispose();
+        ch.input(mk(1));
+
+        expect(tapped).toBe(0);
+        expect(observed).toBe(0);
+    });
+
+    test("dispose clears a buffered input", async () => {
+        const ch = new InputChannel();
+        ch.input(mk(1));
+        ch.dispose();
+
+        const awaiter = track(ch.next());
+        await flush();
+        expect(awaiter.value).toBeUndefined();
+        expect(awaiter.reason).toBe(HALT_SENTINEL);
+    });
+});
+
+describe("requeue", () => {
+
+    test("requeue buffers an input for the next consumer", async () => {
+        const ch = new InputChannel();
+        const ui = mk(1);
+        ch.requeue(ui);
+
+        const awaiter = track(ch.next());
+        await flush();
+        expect(awaiter.value).toBe(ui);
+    });
+
+    test("requeue on a disposed channel is a no-op", async () => {
+        const ch = new InputChannel();
+        ch.dispose();
+        ch.requeue(mk(1));
+
+        const awaiter = track(ch.next());
+        await flush();
+        expect(awaiter.reason).toBe(HALT_SENTINEL);
+    });
+
+    test("a requeued input goes stale under the same TTL", async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(0);
+            const ch = new InputChannel();
+            ch.requeue(mk(1));
+
+            vi.setSystemTime(INPUT_REPLAY_TTL_MS);
+            const stale = track(ch.next());
+            await flush();
+            expect(stale.done).toBe(false);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});
+
+describe("single-origin freshness (windows don't compose)", () => {
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    test("freshness is measured from the input's ingestion origin, not its channel arrival", async () => {
+        vi.setSystemTime(0);
+        const ch = new InputChannel();
+        const ui = mk(1, "gesture", 0);
+
+        vi.setSystemTime(700);
+        ch.input(ui);
+
+        vi.setSystemTime(INPUT_REPLAY_TTL_MS);
+        const stale = track(ch.next());
+        await flush();
+        expect(stale.done).toBe(false);
+    });
+
+    test("requeue does not restamp — the window keeps counting from the origin", async () => {
+        vi.setSystemTime(0);
+        const ch = new InputChannel();
+        const ui = mk(1, "gesture", 0);
+        ch.input(ui);
+
+        vi.setSystemTime(1000);
+        ch.requeue(ui);
+
+        vi.setSystemTime(INPUT_REPLAY_TTL_MS);
+        const stale = track(ch.next());
+        await flush();
+        expect(stale.done).toBe(false);
+    });
+
+    test("an input whose origin is already past the TTL is dropped even when freshly buffered", async () => {
+        vi.setSystemTime(INPUT_REPLAY_TTL_MS + 500);
+        const ch = new InputChannel();
+        const ui = mk(1, "gesture", 0);
+        ch.input(ui);
+
+        const stale = track(ch.next());
+        await flush();
+        expect(stale.done).toBe(false);
+    });
+
+    test("an input still within its origin window replays after buffering and requeue", async () => {
+        vi.setSystemTime(0);
+        const ch = new InputChannel();
+        const ui = mk(1, "gesture", 0);
+        ch.input(ui);
+
+        vi.setSystemTime(500);
+        ch.requeue(ui);
+
+        vi.setSystemTime(INPUT_REPLAY_TTL_MS - 1);
+        const replay = track(ch.next());
+        await flush();
+        expect(replay.value).toBe(ui);
+    });
+});

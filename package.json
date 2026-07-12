@@ -1,0 +1,25 @@
+{
+  "name": "@voxmate/orc",
+  "version": "0.1.0",
+  "description": "Voxmate ORC — Orchestrator, Activity bases, and voxlet UI helpers",
+  "type": "module",
+  "license": "MIT",
+  "author": "Gleb Zevkov <gleb@voxmate.com>",
+  "files": [
+    "*.ts",
+    "!*.test.ts",
+    "!vitest.config.ts"
+  ],
+  "exports": {
+    "./*": "./*.ts"
+  },
+  "dependencies": {
+    "@voxmate/voxmate": "^0.1.0"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "vitest": "^4.1.0"
+  }
+}

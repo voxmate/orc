@@ -1,0 +1,19 @@
+{
+	"compilerOptions": {
+		"allowSyntheticDefaultImports": true,
+		"experimentalDecorators": true,
+		"module": "esnext",
+		"target": "es2015",
+		"moduleResolution": "node",
+		"ignoreDeprecations": "6.0",
+		"noEmit": true,
+		"paths": {
+			"voxmate/voxmate": ["../common/voxmate"],
+			"voxmate/types": ["../common/types"],
+			"voxmate/utility/*": ["../common/utility/*"]
+		},
+		"lib": ["es2017"]
+	},
+	"include": ["*.ts", "../common/types.d.ts"],
+	"exclude": ["*.test.ts", "vitest.config.ts"]
+}
