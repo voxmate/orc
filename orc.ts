@@ -27,6 +27,7 @@ import {IDict} from "@voxmate/voxmate/utility/types";
 import {zoning} from "@voxmate/voxmate/utility/zone";
 import {AsyncAction} from "./types";
 import {HALT_SENTINEL, INPUT_REPLAY_TTL_MS, InputChannel} from "./InputChannel";
+import {segmentClauses, STREAM_SEGMENT_MAX_CHARS} from "./sayStream";
 
 const ORC_LS_NAMESPACE = "__voxmate_orc";
 
@@ -84,6 +85,15 @@ interface Link {
 
 export interface IExtendedSpeechOptions extends ISpeechOptions {
     forwardInterrupt?: boolean; // Recycles Interrupts, effectively re-throwing it in the future on same VM.
+    stream?: boolean; // Accepted for streaming say; streaming is driven by an AsyncIterable text, not this flag.
+}
+
+// A stream of incrementally-arriving text fragments (e.g. LLM tokens) spoken as clause-buffered
+// speech. Passing one to say() switches it into streaming mode. See TokenStream / sayStream.ts.
+export type TokenStream = AsyncIterable<string>;
+
+function isTokenStream(text: Sayable | TokenStream): text is TokenStream {
+    return typeof text === "object" && text !== null && typeof (text as any)[Symbol.asyncIterator] === "function";
 }
 
 const liveSayGroups = new Set<symbol>();
@@ -1185,7 +1195,10 @@ export abstract class Activity<T = any> {
         }
     }
 
-    async say(text: Sayable, options?: IExtendedSpeechOptions): Promise<UserInput | null> {
+    async say(text: Sayable | TokenStream, options?: IExtendedSpeechOptions): Promise<UserInput | null> {
+
+        if (isTokenStream(text))
+            return this.sayStream(text, options);
 
         if (this._ended)
             return null;
@@ -1230,6 +1243,53 @@ export abstract class Activity<T = any> {
         }
 
         return null;
+    }
+
+    // Speaks incrementally-arriving text (e.g. LLM tokens) as natural clause-buffered speech.
+    // Tokens accumulate in a buffer; a member say flushes at a sentence boundary, a maxChars cap,
+    // or iterator end (see sayStream.ts). The whole stream is one dynamic say-group, so a barge-in
+    // interrupts the current clause, drops the unflushed buffer, cancels the iterator, and resolves
+    // with the interrupting input — no subsequent clause is spoken. Activity/scope end mid-stream
+    // tears the group down the same way, and the ended-guard stops pulling tokens promptly.
+    private async sayStream(tokens: TokenStream, options?: IExtendedSpeechOptions): Promise<UserInput | null> {
+
+        if (this._ended)
+            return null;
+
+        const {stream: _stream, forwardInterrupt, ...clauseOptions} = options ?? {};
+        const iterator = tokens[Symbol.asyncIterator]();
+
+        const ui = await this.asSayGroup(async () => {
+            let buffer = "";
+            try {
+                while (!this._ended) {
+                    const {value, done} = await iterator.next();
+                    if (done)
+                        break;
+
+                    buffer += value;
+                    const {clauses, rest} = segmentClauses(buffer, STREAM_SEGMENT_MAX_CHARS);
+                    buffer = rest;
+
+                    for (const clause of clauses)
+                        await this.say(clause, clauseOptions);
+                }
+
+                const tail = buffer.trim();
+                if (tail.length > 0)
+                    await this.say(tail, clauseOptions);
+            } finally {
+                if (iterator.return)
+                    await iterator.return();
+            }
+        }, false);
+
+        if (forwardInterrupt && ui) {
+            this.rejectUI(ui);
+            return null;
+        }
+
+        return this.triggeringInterruptGroup(ui);
     }
 
     async sayInfo(text: Sayable, options?: IExtendedSpeechOptions): Promise<UserInput | null> {
