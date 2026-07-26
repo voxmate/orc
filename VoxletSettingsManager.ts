@@ -103,23 +103,14 @@ export class VoxletSettingsManager extends RichActivity {
         const manifest = voxmate.system.reflection.getVoxletManifest();
         const settingsObject: IVoxletSettings = JSON.parse(manifest.settingsJson) ?? {"fields": []};
 
-        let changed = false;
-        const settings = await this.getVoxletSettings(true);
-
-        this.onEnd(async () => {
-            if (changed)
-                await this.getVoxletSettings(true);
-        });
-
+        // No menu-open snapshot: a menu can stay open for minutes while a settings push from
+        // another device lands, so every toggle reads the current value and writes back only
+        // the one key it changed.
         for (let field of settingsObject.fields) {
             if (field.type == "switch") {
                 dexAddSwitch(dex, {
-                    getValue: async () => settings[field.target],
-                    setValue: async (option) => {
-                        changed = true;
-                        settings[field.target] = option;
-                        await this.saveVoxletSettings(settings);
-                    },
+                    getValue: async () => (await this.getVoxletSettings(true))[field.target],
+                    setValue: async (option) => this.patchVoxletSettings({[field.target]: option}),
                     name: field.name,
                     description: field.description
                 });

@@ -1,4 +1,13 @@
-import {Activity, Exit, MissingVoxmatePermission, Sayable, SimpleSayable} from "./orc";
+import {
+    Activity,
+    Exit,
+    isPermissionDenied,
+    MissingVoxmatePermission,
+    PermissionDenial,
+    permissionDeniedSentence,
+    Sayable,
+    SimpleSayable
+} from "./orc";
 import {ReaderFinalState, Rolodex, RolodexEntryBuilder} from "./rolodex";
 import voxmate, {
     Actor,
@@ -435,6 +444,26 @@ export abstract class RollActivity<T = any> extends Activity<T> {
         return ReaderFinalState.QuickSkipped;
     }
 
+    // A gated action the user refused is an answer, not a crash. Naming the action back in the
+    // words the consent question used tells the user what just did not happen, and the activity
+    // carries on. Anything that is not a denial keeps travelling.
+    protected async speakPermissionDenial(e: PermissionDenial): Promise<void> {
+        voxmate.system.telemetry.error(`Denied grant ${e.permission}`);
+        this.sound(Sound.Bad);
+        await this.sayDynamicInfo(permissionDeniedSentence(e));
+    }
+
+    protected async attemptGatedAction(action: () => Promise<void> | void): Promise<boolean> {
+        try {
+            await action();
+            return true;
+        } catch (e) {
+            if (!isPermissionDenied(e)) throw e;
+            await this.speakPermissionDenial(e);
+            return false;
+        }
+    }
+
     async openURL(url: string, title: string | null = null) {
 
         const settings = this.voxmateSettings;
@@ -445,9 +474,12 @@ export abstract class RollActivity<T = any> extends Activity<T> {
                 await this.sayDynamicContent(`Copy link to ${title}`);
             else await this.sayDynamicContent("Copy link");
         }, async () => {
-            voxmate.system.copyToClipboard(ClipboardDataKind.Text, url);
-            await this.sayInfo("copied");
-            options.unwind();
+            const copied = await this.attemptGatedAction(async () => {
+                voxmate.system.copyToClipboard(ClipboardDataKind.Text, url);
+                await this.sayInfo("copied");
+            });
+            if (copied)
+                options.unwind();
         });
 
         options.add(async () => {
@@ -457,9 +489,13 @@ export abstract class RollActivity<T = any> extends Activity<T> {
         }, async () => {
             const ok = settings?.enableTalkBackCompatibilityMode || await this.confirm("Are you sure you want to open the URL in your system browser?");
             if (ok) {
-                voxmate.system.os.open(url);
-                await this.get();
-                options.unwind();
+                const opened = await this.attemptGatedAction(() => {
+                    voxmate.system.os.open(url);
+                });
+                if (opened) {
+                    await this.get();
+                    options.unwind();
+                }
             }
         });
 
@@ -472,21 +508,26 @@ export abstract class RollActivity<T = any> extends Activity<T> {
         options.add(async () => {
             await this.sayDynamicContent("Copy phone number");
         }, async () => {
-            voxmate.system.copyToClipboard(ClipboardDataKind.Text, number);
-            await this.sayInfo("copied");
-            options.unwind();
+            const copied = await this.attemptGatedAction(async () => {
+                voxmate.system.copyToClipboard(ClipboardDataKind.Text, number);
+                await this.sayInfo("copied");
+            });
+            if (copied)
+                options.unwind();
         });
 
         options.add(async () => {
             await this.sayDynamicContent("Call phone number");
         }, async () => {
 
-            const isDialer = await this.wrap(voxmate.phone.isDialer());
-            const ok = isDialer || await this.confirm("Are you sure you want to place a call in your system dialer?");
-            if (ok) {
-                await this.goto("intercom", {"phone": number});
-                options.unwind();
-            }
+            await this.attemptGatedAction(async () => {
+                const isDialer = await this.wrap(voxmate.phone.isDialer());
+                const ok = isDialer || await this.confirm("Are you sure you want to place a call in your system dialer?");
+                if (ok) {
+                    await this.goto("intercom", {"phone": number});
+                    options.unwind();
+                }
+            });
         });
 
         await options.run();
@@ -542,6 +583,9 @@ export abstract class RollActivity<T = any> extends Activity<T> {
                     await this.say(`Unable to start ${ident}. Check your Internet connection.`);
                     return undefined;
                 } else if (e == "INTERRUPTED") {
+                    return undefined;
+                } else if (isPermissionDenied(e)) {
+                    await this.speakPermissionDenial(e);
                     return undefined;
                 } else throw e;
             }
@@ -663,7 +707,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
             dex.add(async () => {
                 await entity.presentEntity(this);
             }, async () => {
-                await entity.activateEntity(this);
+                await this.attemptGatedAction(() => entity.activateEntity(this));
             });
         }
     }

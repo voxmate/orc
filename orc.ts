@@ -77,6 +77,41 @@ function isMissingPermission(err: IntrinsicError): null | VoxmatePermission {
     return null;
 }
 
+// The engine mints a PermissionDeniedError when a voxlet reaches for a grant the user withheld.
+// It is a plain Error subclass created inside the VM runtime, so a conforming engine is only
+// held to its shape — the `name` tag and the `permission` field — not to a shared constructor
+// identity that would not survive a second engine or a cross-scope throw.
+export type PermissionDenial = { permission?: string };
+
+export function isPermissionDenied(e: any): e is PermissionDenial {
+    if (!e || typeof e !== "object") return false;
+    return e.name === "PermissionDeniedError" ||
+        (typeof e.permission === "string" && typeof e.message === "string" && e.message.startsWith("permission denied: "));
+}
+
+// The consent vocabulary: the same action phrases system:boot asks the grant question with, so
+// the refusal names the action in the words the user answered. No settings pointer — nothing
+// can un-deny a grant yet.
+const DENIED_ACTIONS: IDict<string> = {
+    "microphone": "use the microphone",
+    "camera": "use the camera",
+    "location": "know where you are",
+    "network": "use the internet",
+    "unrestricted-network": "use the internet freely",
+    "notifications": "send you notifications",
+    "clipboard": "use the clipboard",
+    "apps": "open other apps",
+    "storage": "use the files on your device",
+    "ai": "use the assistant",
+    "calls": "make phone calls",
+    "contacts": "read your contacts",
+};
+
+export function permissionDeniedSentence(e: PermissionDenial): string {
+    const action = (e.permission && DENIED_ACTIONS[e.permission]) || "do that";
+    return `This app can't ${action} because you didn't allow it.`;
+}
+
 interface Link {
     previous: Link | null;
     activity: Activity;
@@ -527,6 +562,19 @@ export class Orchestrator {
                     protected async run() {
                         this.sound(Sound.Bad);
                         await this.sayDynamicInfo(`Voxmate is missing ${permission} permission. Please enable it in Permission Settings.`);
+                    }
+                }, true);
+
+            } else if (isPermissionDenied(e)) {
+
+                // The class backstop behind the gated call sites: a denial that nobody caught
+                // ends the activity with a spoken sentence instead of killing the VM.
+                voxmate.system.telemetry.error(`Denied grant ${e.permission}`);
+                const sentence = permissionDeniedSentence(e);
+                await this.exec(new class extends Activity {
+                    protected async run() {
+                        this.sound(Sound.Bad);
+                        await this.sayDynamicInfo(sentence);
                     }
                 }, true);
 
@@ -1103,8 +1151,17 @@ export abstract class Activity<T = any> {
         return this.orchestrator.getVoxletSettings(refresh);
     }
 
+    // The whole-blob write: every key the caller holds, including the ones it read a while ago.
+    // Right for an import or a reset, wrong for changing one field — use patchVoxletSettings.
     async saveVoxletSettings(settings: any) {
         await this.wrap(voxmate.settings.setVoxletSettings(settings));
+        await this.getVoxletSettings(true);
+    }
+
+    // Writes only the keys the partial names; the host merges under the store's lock, so a
+    // change that landed since this activity last read is not reverted.
+    async patchVoxletSettings(partial: any) {
+        await this.wrap(voxmate.settings.patchVoxletSettings(partial));
         await this.getVoxletSettings(true);
     }
 

@@ -1,6 +1,6 @@
 {
   "name": "@voxmate/orc",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Voxmate ORC — Orchestrator, Activity bases, and voxlet UI helpers",
   "type": "module",
   "license": "MIT",
