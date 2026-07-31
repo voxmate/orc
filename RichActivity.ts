@@ -462,7 +462,7 @@ class FormActivity extends RollActivity {
 
 export abstract class RichActivity<T = any> extends RollActivity<T> {
 
-    static FHTTP_HOST = "https://apis.voxmate.com/v1/";
+    static FHTTP_HOST = "https://api.voxmate.com/v1/";
 
     override async start(): Promise<void | T | null> {
         try {
