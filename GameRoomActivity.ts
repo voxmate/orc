@@ -10,7 +10,7 @@ export abstract class GameRoomActivity extends RPCSocketActivity {
     static AbandonGame = Symbol("Abandon Game");
 
     private _status: GameRoomStatus = GameRoomStatus.Gathering;
-    private _statusActivity: Activity = null;
+    private _statusActivity: Activity | null = null;
     private readonly _gameEnded = new ControllablePromise();
 
     @subscribe(GameRoomConstants.infoChannel)
@@ -55,14 +55,14 @@ export abstract class GameRoomActivity extends RPCSocketActivity {
 
     protected async init(): Promise<void> {
         await super.init();
-        this.setStatus(await this.rpc(GameRoomConstants.getRoomStatus));
+        this.setStatus(await this.rpc.call(GameRoomConstants.getRoomStatus));
     }
 
     protected async registerPlayerAction<T>(cancel: CancellationToken, task: Promise<T>): Promise<T> {
 
         const tickSoundThreshold = 20000;
         const tickFastThreshold = 10000;
-        const timerIsEnabled = (cancel.timeout !== undefined) && cancel.timeout > 0;
+        const deadline = cancel.timeout;
 
         const timeouts: DeregisterFunction[] = [];
 
@@ -70,8 +70,8 @@ export abstract class GameRoomActivity extends RPCSocketActivity {
 
         try {
 
-            if (timerIsEnabled) {
-                const timeRemaining = cancel.timeout - currentTimeMillis();
+            if (deadline !== undefined && deadline > 0) {
+                const timeRemaining = deadline - currentTimeMillis();
                 if (timeRemaining >= tickSoundThreshold) {
                     timeouts.push(this.setTimeout(() => {
                         triggeredSound = true;

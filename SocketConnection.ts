@@ -1,14 +1,13 @@
-import voxmate, {ISocketEvent, ISocketInfo, SocketEventKind, SocketId, SocketState, Sound} from "@voxmate/voxmate";
-import {RichActivity} from "./RichActivity";
+import voxmate, {ISocketEvent, ISocketInfo, SocketEventKind, SocketId, SocketState} from "@voxmate/voxmate";
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {Activity} from "./orc";
 
 export interface ISocketPacketHandler {
-    onSocketMessage(message: string);
+    onSocketMessage(message: string): void;
 
-    onSocketError(error: string);
+    onSocketError(error: string): void;
 
-    onSocketConnectionLoss();
+    onSocketConnectionLoss(): void;
 }
 
 export class SocketError {
@@ -23,20 +22,35 @@ export class UnableToConnectSocketError extends SocketError {
     }
 }
 
+export type SocketTarget = {
+    readonly url: string;
+    readonly headers: { [header: string]: string };
+};
+
 export class SocketConnection {
     private readonly _socketId: SocketId;
     private readonly _openedSuccessfully = new ControllablePromise<boolean>();
     private readonly _criticalError = new ControllablePromise<Error>();
 
+    private _handler: ISocketPacketHandler;
     private _state: SocketState = SocketState.Connecting;
     private _clientInitiatedClose = false;
     private _latestError: string = "Unknown Error";
     private _hasBeenClosed: boolean = false;
 
+    constructor(owner: Activity, target: SocketTarget, handler: ISocketPacketHandler) {
+        this._handler = handler;
+        this._socketId = voxmate.sockets.openSocket(target.url, [], target.headers, async (info, evt) => {
+            await owner.bindContext(() => {
+                this.handleSocketEvent(info, evt);
+            });
+        });
+    }
+
     private notifySocketClosing() {
         if (!this._clientInitiatedClose) {
             console.info("Server closed connected socket.");
-            this.handler.onSocketConnectionLoss();
+            this._handler.onSocketConnectionLoss();
         }
     }
 
@@ -62,11 +76,11 @@ export class SocketConnection {
                     this._openedSuccessfully.resolve(false);
                 }
             } else if (this._state === SocketState.Open && evt.kind === SocketEventKind.TextMessage) {
-                this.handler.onSocketMessage(evt.text);
+                this._handler.onSocketMessage(evt.text!);
             } else if (evt.kind === SocketEventKind.Error) {
                 const error = evt.error ?? "General Error";
                 this._latestError = error;
-                this.handler.onSocketError(error);
+                this._handler.onSocketError(error);
 
             } else if (evt.kind === SocketEventKind.Closing) {
                 this.notifySocketClosing();
@@ -75,7 +89,7 @@ export class SocketConnection {
             this._state = info.state;
 
         } catch (err) {
-            this.handleSocketCriticalError(err);
+            this.handleSocketCriticalError(err as Error);
         }
     }
 
@@ -114,15 +128,6 @@ export class SocketConnection {
         return this._latestError;
     }
 
-
-    constructor(readonly url: string, public handler: ISocketPacketHandler, readonly headers: {}, activity: Activity) {
-        this._socketId = voxmate.sockets.openSocket(this.url, [], headers, async (info, evt) => {
-            await activity.bindContext(() => {
-                this.handleSocketEvent(info, evt);
-            });
-        });
-    }
-
     async openedSuccessfully(): Promise<boolean> {
         await this.guard();
         return this._openedSuccessfully;
@@ -130,7 +135,7 @@ export class SocketConnection {
 
     async replaceHandler(handler: ISocketPacketHandler) {
         await this.guard();
-        this.handler = handler;
+        this._handler = handler;
     }
 
     async sendTextMessage(text: string) {
@@ -151,61 +156,4 @@ export class SocketConnection {
             voxmate.sockets.closeSocket(this.socketId);
         }
     }
-}
-
-export abstract class SocketActivity<T = any> extends RichActivity<T> implements ISocketPacketHandler {
-
-    // noinspection TypeScriptAbstractClassConstructorCanBeMadeProtected
-    constructor(private readonly url: string, private readonly headers: {}) {
-        super({
-            loadingErrorPrompt: "Error connecting",
-            loadingPrompt: "Connecting, please wait...",
-        });
-    }
-
-    protected async init(): Promise<void> {
-        await super.init();
-
-        const connection = this.openSocketConnection();
-
-        this.onEnd(() => {
-            connection.close();
-        });
-
-        const opened = await connection.openedSuccessfully();
-
-        if (this.ended) {
-            connection.close();
-            return;
-        }
-
-        if (!opened) {
-            this.sound(Sound.Bad);
-            voxmate.system.telemetry.error("SOCKET ERR", connection.latestError);
-            console.error("SOCKET ERROR", connection.latestError);
-            throw new UnableToConnectSocketError(connection.latestError);
-        }
-
-        await this.haltIfEnded();
-        this.onSocketConnectionEstablished(connection);
-    }
-
-    protected openSocketConnection(handler: ISocketPacketHandler = null): SocketConnection {
-        return new SocketConnection(this.url, handler ?? this, this.headers, this);
-    }
-
-    protected async run(): Promise<void | any> {
-        return await this.onSocketConnected();
-    }
-
-    abstract onSocketMessage(message: string): any | undefined;
-
-    abstract onSocketError(error: string);
-
-    abstract onSocketConnectionLoss();
-
-    abstract onSocketConnectionEstablished(connection: SocketConnection);
-
-    abstract onSocketConnected(): Promise<any>;
-
 }
