@@ -8,7 +8,7 @@ import {
     Sayable,
     SimpleSayable
 } from "./orc";
-import {ReaderFinalState, Rolodex, RolodexEntryBuilder} from "./rolodex";
+import {Rolodex, RolodexEntryBuilder} from "./rolodex";
 import voxmate, {
     Actor,
     ClipboardDataKind,
@@ -105,10 +105,6 @@ function isEmptyObject(obj: any) {
     for (let prop in obj)
         return false;
     return true;
-}
-
-export interface IReadLongOptions {
-    actor?: Actor;
 }
 
 interface ILongReaderOptions {
@@ -362,86 +358,6 @@ export abstract class RollActivity<T = any> extends Activity<T> {
                 throw new Error("Background Loops are not DONE");
             }
         };
-    }
-
-    //TODO: Remove this Reader
-    /**
-     * @deprecated This Reader should not be used.
-     */
-    async readLongDeprecated(title: string, statements: Sayable[], options: IReadLongOptions = {}): Promise<ReaderFinalState> {
-
-        const titleActor = options.actor ?? Actor.DynamicInformational;
-
-        let quick = true;
-
-        const readerActivity = new class extends RollActivity {
-            constructor() {
-                super({isSubordinate: true});
-            }
-
-            async run() {
-
-                let completed = false;
-
-                const reader = this.roll().setActor(Actor.DynamicContent);
-                const titleItem = reader.add(async () => {
-                    if (quick) {
-                        await this.say(title, {actor: titleActor});
-                    } else {
-                        titleItem.next();
-                    }
-                }, async () => {
-                    if (quick)
-                        quick = false;
-                    else reader.unwind(completed);
-                    titleItem.next();
-                });
-
-                for (let i = 0; i < statements.length; i++) {
-                    let statement = statements[i];
-                    reader.add(async () => {
-
-                        if (quick) {
-                            if (reader.lastUI && reader.lastUI.kind == "gesture") {
-                                voxmate.input.rejectGesture(reader.lastUI.gesture);
-                                reader.unwind(completed);
-                            }
-                        }
-
-                        // If I got here by skipping - OK, but if I upped or
-                        // downed, then i need to break out of reader
-
-                        await this.sayDynamicContent(statement);
-
-                        if (i === statements.length - 1) {
-                            completed = true;
-                            if (quick)
-                                reader.unwind(completed);
-                        }
-
-                    }, async () => {
-                        if (quick) {
-                            quick = false;
-                        } else reader.unwind(completed);
-                    });
-                }
-
-                return await reader.run({autoskip: true});
-            }
-        };
-
-        const result = await this.exec(readerActivity);
-
-        if (result === undefined) {
-            if (quick)
-                return ReaderFinalState.QuickExit;
-            return ReaderFinalState.ReadExpanded;
-        }
-
-        if (result === true)
-            return ReaderFinalState.QuickToEnd;
-
-        return ReaderFinalState.QuickSkipped;
     }
 
     // A gated action the user refused is an answer, not a crash. Naming the action back in the

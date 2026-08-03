@@ -1,4 +1,4 @@
-import {Activity, IActivityConstructor, ItemName, Sayable} from "./orc";
+import {Activity, IActivityConstructor, ItemName} from "./orc";
 import voxmate, {Actor, IPrompt, UserInput, Sound} from "@voxmate/voxmate";
 import {
     IActivityDeclaration,
@@ -20,8 +20,6 @@ interface IRolodexEntry {
     activityDeclaration: IActivityDeclaration;
     nameFunction: ExtendedNameType | null;
     condition: ConditionExpression | null;
-    leave: Action | null;
-    autoskip: boolean;
     sound?: Sound;
 }
 
@@ -129,16 +127,6 @@ export class RolodexEntryBuilder {
         return this;
     }
 
-    onLeave(leave: Action): this {
-        this.entry.leave = leave;
-        return this;
-    }
-
-    autoskip() {
-        this.entry.autoskip = true;
-        return this;
-    }
-
     goto(): never {
         throw new RolodexGotoToken(this.rolodex.id, this.index);
     }
@@ -147,17 +135,6 @@ export class RolodexEntryBuilder {
         if (this.rolodex.size > 1)
             this.rolodex.goto(this.index + 1);
     }
-}
-
-export enum ReaderFinalState {
-    QuickToEnd,
-    QuickSkipped,
-    QuickExit,
-    ReadExpanded,
-}
-
-export interface IReaderOptions {
-
 }
 
 type HaltHandler = (() => Promise<void>) | (() => void);
@@ -191,9 +168,7 @@ export class Rolodex {
                 parameters: params,
             },
             nameFunction: name,
-            condition: null,
-            leave: null,
-            autoskip: false
+            condition: null
         });
     }
 
@@ -204,8 +179,6 @@ export class Rolodex {
 
         const rolodexId = this.id;
         const that = this;
-
-        let currentIndex: number | null = null;
 
         const visitHandler = async function (item: any, idx: number): Promise<UserInput | null> {
             const entry = that._roller[idx];
@@ -229,10 +202,6 @@ export class Rolodex {
                             if (typeof result === "object") // Must be an IPrompt
                                 await that.activity.say(result, {actor: that._defaultActor});
                         }
-                    }
-
-                    if (entry.autoskip) {
-                        that._steps[idx].next();
                     }
 
                     if (entry.sound) {
@@ -264,19 +233,8 @@ export class Rolodex {
             return !await entry.condition.call(that.activity);
         }
 
-        function notifyClose() {
-            if (currentIndex === null)
-                return;
-
-            const leave = that._roller[currentIndex].leave;
-            if (leave)
-                leave();
-        }
-
-        function notifyMove(idx: number, ui: UserInput | null) {
+        function notifyMove(_idx: number, ui: UserInput | null) {
             that._lastUI = ui;
-            notifyClose();
-            currentIndex = idx;
         }
 
         const fullOptions: IPickVisitOptions<IActivityDeclaration> = {
@@ -288,9 +246,7 @@ export class Rolodex {
             notifyMove: notifyMove
         };
 
-        const activity = new PickVisitActivity(activityList, fullOptions);
-        activity.onEnd(notifyClose);
-        return activity;
+        return new PickVisitActivity(activityList, fullOptions);
     }
 
     constructor(readonly activity: RollActivity) {
@@ -343,21 +299,6 @@ export class Rolodex {
 
         // Must be ActivityAction
         return this.addEntry(selection, RolodexIndirectActivity, [this.id, activation]);
-    }
-
-    /**
-     * @deprecated This Reader should not be used. Use the Gen2 reader.
-     */
-    addLongReader(title: string, options: IReaderOptions, ...sayableItems: Sayable[]) {
-        const option = this.add(async () => {
-            const rl = await this.activity.readLongDeprecated(title, sayableItems);
-
-            if (rl === ReaderFinalState.QuickExit)
-                this.unwind();
-
-            if (rl === ReaderFinalState.QuickToEnd || rl == ReaderFinalState.ReadExpanded)
-                option.next();
-        });
     }
 
     unwind(value: any = undefined): never {

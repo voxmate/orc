@@ -43,8 +43,6 @@ export interface IPickerConfig<T> {
     autoskip?: boolean;         // Skips to the next option automatically. Ends at last option. Disabled by default.
     notifyMove?: (idx: number, ui: UserInput | null) => void;
 
-    noBackJumps?: boolean; //TODO: Make this work well with hidden items
-    noLargeJumps?: boolean; //TODO: Make this work well with hidden items
     largeJumpStepSize?: number;
     throwRejectedInput?: boolean;
     upstreamRejectedInput?: Activity;
@@ -290,9 +288,7 @@ export class PickOneActivity<T> extends Activity<T> {
                     autoSkip = true;
                 }
 
-                let largeStep = config.largeJumpStepSize ?? Math.min(15, Math.max(2, Math.floor(0.2 * items.length)));
-                if (config.noLargeJumps)
-                    largeStep = 1;
+                const largeStep = config.largeJumpStepSize ?? Math.min(15, Math.max(2, Math.floor(0.2 * items.length)));
 
                 switch (ui.gesture) {
 
@@ -304,17 +300,12 @@ export class PickOneActivity<T> extends Activity<T> {
 
                         break;
 
-                    case Gesture.DoubleUp: {
+                    case Gesture.DoubleUp:
                         await haptic();
-                        let backMoveRange = largeStep;
-                        if (config.noBackJumps)
-                            backMoveRange = largeStep + Math.min(idx - largeStep, 0);
-
-                        if (!await move(-backMoveRange, ui)) {
+                        if (!await move(-largeStep, ui)) {
                             return undefined;
                         }
                         break;
-                    }
 
 
                     case Gesture.DoubleDown:
@@ -326,19 +317,8 @@ export class PickOneActivity<T> extends Activity<T> {
 
                     case Gesture.Up:
                         await haptic();
-
-                    {
-                        let allowBackMove = true;
-                        if (config.noBackJumps)
-                            if (idx - 1 < 0)
-                                allowBackMove = false;
-
-                        if (allowBackMove) {
-                            if (!await move(-1, ui))
-                                return undefined;
-                        } else this.sound(Sound.EndContent);
-                    }
-
+                        if (!await move(-1, ui))
+                            return undefined;
                         break;
 
                     case Gesture.Right:
