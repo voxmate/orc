@@ -1992,3 +1992,15 @@ export abstract class Activity<T = any> {
         return undefined;
     }
 }
+
+export class ThunkActivity<T = any> extends Activity<T> {
+
+    constructor(private readonly body: () => Promise<T>,
+                options: IActivityOptions = {isSubordinate: true}) {
+        super(options);
+    }
+
+    protected async run(): Promise<T> {
+        return await this.body();
+    }
+}

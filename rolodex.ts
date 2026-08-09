@@ -1,6 +1,7 @@
-import {Activity, IActivityConstructor, ItemName} from "./orc";
+import {Activity, IActivityConstructor, ItemName, ThunkActivity} from "./orc";
 import voxmate, {Actor, IPrompt, UserInput, Sound} from "@voxmate/voxmate";
 import {
+    ActivityThunk,
     IActivityDeclaration,
     IPickVisitOptions,
     IPickVisitTitle,
@@ -34,47 +35,28 @@ class RolodexGotoToken extends RolodexToken {
 }
 
 
-class RolodexIndirectActivity extends Activity {
+function translateToken(rolodexId: number, e: any): never {
 
-    constructor(private readonly rolodexId: number, protected readonly activation: ActivateOptionAction) {
-        super({isSubordinate: true});
-    }
+    if (e instanceof RolodexGotoToken && e.id === rolodexId)
+        throw new PickerGotoIndex(rolodexId, e.index);
 
-    async handleIndirection(): Promise<any> {
-        if (this.activation == null)
-            return undefined;
-        return this.activation();
-    }
+    if (e instanceof RolodexUnwindToken && e.id === rolodexId)
+        throw new PickerBreakLoopToken(e.id, e.value);
 
-    protected async run(): Promise<any> {
-        try {
-            return await this.handleIndirection();
-        } catch (e) {
-
-            if (e instanceof RolodexGotoToken) {
-                if (e.id === this.rolodexId) {
-                    throw new PickerGotoIndex(this.rolodexId, e.index);
-                }
-            }
-
-            if (e instanceof RolodexUnwindToken) {
-                if (e.id === this.rolodexId)
-                    throw new PickerBreakLoopToken(e.id, e.value);
-            }
-
-            throw e;
-        }
-    }
+    throw e;
 }
 
-class RolodexExpandIndirectActivity extends RolodexIndirectActivity {
+function indirect(rolodexId: number, activation: ActivateOptionAction): ActivityThunk {
 
-    override async handleIndirection(): Promise<any> {
-        if (this.activation == null)
-            return undefined;
-        this.sound(Sound.Expand);
-        return this.activation();
+    async function translateTokens(): Promise<any> {
+        try {
+            return await activation();
+        } catch (e) {
+            translateToken(rolodexId, e);
+        }
     }
+
+    return () => new ThunkActivity(translateTokens);
 }
 
 class RolodexNOOPActivity extends Activity {
@@ -163,8 +145,10 @@ export class RolodexEntryBuilder {
     }
 
     expand(activation: AsyncAction): this {
-        this.declaration.expandedActivity = RolodexExpandIndirectActivity;
-        this.declaration.expandedParameters = [this.rolodexId, activation];
+        this.declaration.expand = indirect(this.rolodexId, async () => {
+            voxmate.audio.sound(Sound.Expand);
+            return activation();
+        });
         this.hintSound = Sound.ExpandHint;
         return this;
     }
@@ -219,12 +203,8 @@ export class Rolodex {
     private _haltHandler: HaltHandler | null = null;
     private _halted = false;
 
-    private addEntry(name: ExtendedNameType, activity: IActivityConstructor, params: any[]): RolodexEntryBuilder {
-        const declaration: IActivityDeclaration = {
-            name: "",
-            activity: activity,
-            parameters: params
-        };
+    private addEntry(name: ExtendedNameType, run: ActivityThunk): RolodexEntryBuilder {
+        const declaration: IActivityDeclaration = {run: run};
         return this._ring.admit(new RolodexEntryBuilder(this, this._ring, declaration, name));
     }
 
@@ -244,13 +224,7 @@ export class Rolodex {
                 try {
                     await entries[idx].announce(that.activity, that._defaultActor);
                 } catch (e) {
-                    if (e instanceof RolodexGotoToken) {
-                        if (e.id === rolodexId) {
-                            throw new PickerGotoIndex(rolodexId, e.index);
-                        }
-                    } else {
-                        throw e;
-                    }
+                    translateToken(rolodexId, e);
                 }
             });
         };
@@ -296,26 +270,22 @@ export class Rolodex {
                 try {
                     return await originalNameFunction();
                 } catch (e) {
-                    if (e instanceof RolodexGotoToken) {
-                        if (e.id === rolodexId) {
-                            throw new PickerGotoIndex(rolodexId, e.index);
-                        }
-                    } else {
-                        throw e;
-                    }
+                    translateToken(rolodexId, e);
                 }
             };
             selection = wrapper as any;
         }
 
         if (activation === null) // Just a prompt
-            return this.addEntry(selection, RolodexNOOPActivity, []);
+            return this.addEntry(selection, () => new RolodexNOOPActivity());
 
-        if (activation.prototype instanceof Activity)
-            return this.addEntry(selection, activation as IActivityConstructor, []);
+        if (activation.prototype instanceof Activity) {
+            const constructor = activation as IActivityConstructor;
+            return this.addEntry(selection, () => new constructor());
+        }
 
         // Must be ActivityAction
-        return this.addEntry(selection, RolodexIndirectActivity, [this.id, activation]);
+        return this.addEntry(selection, indirect(this.id, activation as AsyncAction));
     }
 
     unwind(value: any = undefined): never {

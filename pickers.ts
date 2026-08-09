@@ -1,19 +1,19 @@
 import {Actor, Gesture, HapticSignal, IPrompt, ISpeechOptions, UserInput, Sound} from "@voxmate/voxmate";
-import {Activity, IActivityConstructor, ISayItem, ItemName, Sayable} from "./orc";
+import {Activity, IActivityConstructor, ISayItem, ItemName, Sayable, ThunkActivity} from "./orc";
 
 type Picked<T> = (item: T) => Promise<any>
 
 export type ILocalVisitor<T> = (item: T) => Promise<void>;
 
+export type ActivityThunk = () => Activity;
+
 export interface IItem {
     name: ItemName;
 }
 
-export interface IActivityDeclaration extends IItem {
-    activity: IActivityConstructor;
-    expandedActivity?: IActivityConstructor;
-    expandedParameters?: any[];
-    parameters?: any[];
+export interface IActivityDeclaration {
+    run: ActivityThunk;
+    expand?: ActivityThunk;
     item?: any;
 }
 
@@ -35,8 +35,6 @@ export interface IPickerConfig<T> {
     help?: string;
 
     isItemHidden?: (t: T) => Promise<boolean>;
-
-    destructureFromActivityDeclaration?: boolean;  //Should only be used internally. REFACTOR?
 
     breakRight?: boolean;
     breakKey?: number;          // Matchable Property for Control-Flow Exceptions
@@ -67,10 +65,10 @@ async function resolveItemName(name: ItemName): Promise<string | IPrompt> {
     return name;
 }
 
-function constructOptions<T extends IItem>(options: IPickVisitOptions<T>): IPickerConfig<T> {
+function constructOptions<T>(options: IPickVisitOptions<T>): IPickerConfig<T> {
 
     let infoPrompt: ((item: T, idx: number) => string | IPrompt) | null = null;
-    let textPrompt = (async (item: T) => await resolveItemName(item.name));
+    let textPrompt = (async (item: T) => await resolveItemName((item as any as IItem).name));
 
     if (options.paginateItems) {
         infoPrompt = (item, idx) => (idx + 1).toString();
@@ -97,6 +95,10 @@ export class PickOneActivity<T> extends Activity<T> {
     constructor(protected readonly config: IPickerConfig<T>,
                 protected readonly items: T[]) {
         super({isSubordinate: true});
+    }
+
+    protected unwrapItem(item: any): any {
+        return item;
     }
 
     private getActors(config: IPickerConfig<any>): [Actor, Actor] {
@@ -189,16 +191,7 @@ export class PickOneActivity<T> extends Activity<T> {
         let autoSkip = autoSkipInitial;
 
         function getItem(idx: number): T {
-
-            let item = items[idx];
-
-            if (config.destructureFromActivityDeclaration) {
-                const aitem = item as any as IActivityDeclaration;
-                if (aitem.item)
-                    return aitem.item;
-            }
-
-            return item;
+            return that.unwrapItem(items[idx]);
         }
 
         async function move(step: number): Promise<boolean> {
@@ -350,17 +343,6 @@ export class PickOneActivity<T> extends Activity<T> {
     }
 }
 
-class LocalActivity<T> extends Activity {
-
-    constructor(private readonly visitor: ILocalVisitor<T>, private readonly item: T) {
-        super({isSubordinate: true, cascade: true});
-    }
-
-    protected async run() {
-        await this.visitor(this.item);
-    }
-}
-
 export class PickerBreakLoopToken {
     constructor(public readonly breakKey: number, readonly breakValue: any | undefined) {
     }
@@ -459,55 +441,37 @@ export class PickVisitActivity extends PickOneActivity<IActivityDeclaration> {
         return this.breakValue;
     }
 
+    protected override unwrapItem(item: IActivityDeclaration): any {
+        return item.item !== undefined ? item.item : item;
+    }
+
     protected override async run() {
         return await this.pickloop(this.items, this.config, async (item) => {
 
-            let constructor = item.activity;
-            let params = item.parameters || [];
-
             const expanded = this.lastPickUI && this.lastPickUI.kind == "gesture" && this.lastPickUI.gesture == Gesture.DoubleTap;
-            if (expanded && item.expandedActivity) {
-                constructor = item.expandedActivity;
-                params = item.expandedParameters || [];
-            }
+            const activate = (expanded && item.expand) ? item.expand : item.run;
 
             this.lastPickUI = null;
-            const activity = new constructor(...params);
-            return await this.exec(activity);
+            return await this.exec(activate());
         }, !!this.options.implicitVisit);
     }
 }
 
 export class PickVisitItems<T extends IItem> extends PickVisitActivity {
 
-    private static constructForwardParams<T extends IItem>(activity: IActivityConstructor, items: T[]): IActivityDeclaration[] {
-        const declarations: IActivityDeclaration[] = [];
-        for (let item of items)
-            declarations.push({activity: activity, name: item.name, parameters: [item], item: item});
-        return declarations;
-    }
-
     constructor(activity: IActivityConstructor, items: T[], options: IPickVisitOptions<T> = {}) {
-        super(PickVisitItems.constructForwardParams(activity, items), {
-            ...options,
-            destructureFromActivityDeclaration: true
-        } as any);
+        super(items.map(item => ({item: item, run: () => new activity(item)})),
+            options as IPickVisitOptions<any>);
     }
 }
 
 export class PickVisitItemsLocal<T extends IItem> extends PickVisitActivity {
 
-    private static constructForwardParams<T>(items: IItem[], visitor: ILocalVisitor<T>): IActivityDeclaration[] {
-        const declarations: IActivityDeclaration[] = [];
-        for (let item of items)
-            declarations.push({activity: LocalActivity, name: item.name, parameters: [visitor, item], item: item});
-        return declarations;
-    }
-
     constructor(items: T[], visitor: ILocalVisitor<T>, options: IPickVisitOptions<T> = {}) {
-        super(PickVisitItemsLocal.constructForwardParams<T>(items, visitor), {
-            scope: false, ...options, destructureFromActivityDeclaration: true
-        } as any);
+        super(items.map(item => ({
+            item: item,
+            run: () => new ThunkActivity(async () => await visitor(item), {isSubordinate: true, cascade: true})
+        })), options as IPickVisitOptions<any>);
     }
 }
 

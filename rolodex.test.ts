@@ -15,7 +15,7 @@ const hoisted = vi.hoisted(() => {
 
 import {Actor, Sound} from "@voxmate/voxmate";
 import {Rolodex, RolodexEntryBuilder} from "./rolodex";
-import {IActivityDeclaration, IPickVisitOptions, PickVisitActivity} from "./pickers";
+import {IActivityDeclaration, IPickVisitOptions, PickerGotoIndex, PickVisitActivity} from "./pickers";
 
 type Utterance = { kind: "say", text: any, actor: Actor | undefined } | { kind: "sound", sound: Sound };
 
@@ -59,22 +59,18 @@ function build(dex: Rolodex, options: any = {}): Built {
     };
 }
 
-// Entries carry no distinguishing data of their own — the activation closure passed to add()
-// is the only stable identity a declaration exposes, so ring order is read off that.
-function activationsOf(items: IActivityDeclaration[]): any[] {
-    return items.map(item => (item.parameters ?? [])[1]);
-}
-
+// Entries carry no distinguishing data of their own — the declaration each entry holds is the
+// only stable identity the built item list exposes, so ring order is read off that.
 function makeRolodex(names: string[]) {
     const activity = stubActivity();
     const dex = new Rolodex(activity as any);
-    const activations: Record<string, () => Promise<string>> = {};
+    const declarations: Record<string, IActivityDeclaration> = {};
     const steps: Record<string, RolodexEntryBuilder> = {};
     for (const name of names) {
-        activations[name] = async () => name;
-        steps[name] = dex.add(name, activations[name]);
+        steps[name] = dex.add(name, async () => name);
+        declarations[name] = steps[name].declaration;
     }
-    return {dex, activity, activations, steps, order: names.map(n => activations[n])};
+    return {dex, activity, declarations, steps, order: names.map(n => declarations[n])};
 }
 
 function spoken(activity: StubActivity): any[] {
@@ -90,32 +86,32 @@ describe("Rolodex ring order", () => {
     test("builds the activity list in insertion order before any rotation", () => {
         const {dex, order} = makeRolodex(["a", "b", "c"]);
         const {items} = build(dex);
-        expect(activationsOf(items)).toEqual(order);
+        expect(items).toEqual(order);
     });
 
     test("rotation puts the focused entry first and wraps the rest around it", () => {
-        const {dex, steps, activations} = makeRolodex(["a", "b", "c"]);
+        const {dex, steps, declarations} = makeRolodex(["a", "b", "c"]);
         dex.rotateIntoFocus(steps["b"]);
         const {items} = build(dex);
-        expect(activationsOf(items)).toEqual([activations["b"], activations["c"], activations["a"]]);
+        expect(items).toEqual([declarations["b"], declarations["c"], declarations["a"]]);
     });
 
     test("rotation is relative to insertion order, not to the current ring", () => {
-        const {dex, steps, activations} = makeRolodex(["a", "b", "c", "d"]);
+        const {dex, steps, declarations} = makeRolodex(["a", "b", "c", "d"]);
         dex.rotateIntoFocus(steps["b"]);
         dex.rotateIntoFocus(steps["d"]);
         const {items} = build(dex);
-        expect(activationsOf(items)).toEqual([
-            activations["d"], activations["a"], activations["b"], activations["c"]
+        expect(items).toEqual([
+            declarations["d"], declarations["a"], declarations["b"], declarations["c"]
         ]);
     });
 
     test("re-rotating onto the entry already in focus is a no-op", () => {
-        const {dex, steps, activations} = makeRolodex(["a", "b", "c"]);
+        const {dex, steps, declarations} = makeRolodex(["a", "b", "c"]);
         dex.rotateIntoFocus(steps["b"]);
         dex.rotateIntoFocus(steps["b"]);
         const {items} = build(dex);
-        expect(activationsOf(items)).toEqual([activations["b"], activations["c"], activations["a"]]);
+        expect(items).toEqual([declarations["b"], declarations["c"], declarations["a"]]);
     });
 
     test("a single-entry ring rotates onto itself", () => {
@@ -176,11 +172,11 @@ describe("Rolodex step addressing", () => {
 describe("Rolodex focus", () => {
 
     test("first() rotates and first(false) leaves the ring alone", () => {
-        const {dex, steps, activations} = makeRolodex(["a", "b", "c"]);
+        const {dex, steps, declarations} = makeRolodex(["a", "b", "c"]);
         expect(steps["b"].first()).toBe(steps["b"]);
-        expect(activationsOf(build(dex).items)).toEqual([activations["b"], activations["c"], activations["a"]]);
+        expect(build(dex).items).toEqual([declarations["b"], declarations["c"], declarations["a"]]);
         expect(steps["c"].first(false)).toBe(steps["c"]);
-        expect(activationsOf(build(dex).items)).toEqual([activations["b"], activations["c"], activations["a"]]);
+        expect(build(dex).items).toEqual([declarations["b"], declarations["c"], declarations["a"]]);
     });
 
     test("rotating onto nothing is rejected", () => {
@@ -285,8 +281,7 @@ describe("Rolodex built picker", () => {
         const {items, config} = build(dex);
         await config.sayGroup!(items[0], 0);
         expect(activity.transcript).toContainEqual({kind: "sound", sound: Sound.ExpandHint});
-        expect(items[0].expandedActivity).toBeTruthy();
-        expect(items[0].expandedParameters![0]).toBe(dex.id);
+        expect(items[0].expand).toBeTypeOf("function");
     });
 
     test("sayGroup skips the utterance when a name function yields nothing", async () => {
@@ -332,5 +327,29 @@ describe("Rolodex built picker", () => {
         expect(config.breakKey).toBe(dex.id);
         expect(config.title).toEqual({title: "Menu", actor: Actor.Informational});
         expect(() => (config as any).notifyMove?.(0, null)).not.toThrow();
+    });
+
+    test("sayGroup translates this rolodex's own goto token into a picker jump", async () => {
+        const activity = stubActivity();
+        const dex = new Rolodex(activity as any);
+        const target = dex.add("target");
+        dex.add(async () => target.goto());
+        const {items, config} = build(dex);
+        const thrown: any = await config.sayGroup!(items[1], 1).catch(e => e);
+        expect(thrown).toBeInstanceOf(PickerGotoIndex);
+        expect(thrown.breakKey).toBe(dex.id);
+        expect(thrown.index).toBe(0);
+    });
+
+    test("sayGroup propagates a goto token belonging to an outer rolodex", async () => {
+        const activity = stubActivity();
+        const outer = new Rolodex(activity as any);
+        const outerStep = outer.add("outer");
+        const inner = new Rolodex(activity as any);
+        inner.add(async () => outerStep.goto());
+        const {items, config} = build(inner);
+        const thrown: any = await config.sayGroup!(items[0], 0).catch(e => e);
+        expect(thrown).not.toBeInstanceOf(PickerGotoIndex);
+        expect(thrown.id).toBe(outer.id);
     });
 });
