@@ -519,11 +519,11 @@ export class Orchestrator {
             do {
                 const activity = chain.stack[--idx];
                 cascade = !!activity.activityOptions.cascade;
-                activity.end(undefined, true);
+                activity.cancel();
             } while (cascade && idx > 0);
 
         } else {
-            chain.activity.end(undefined, true);
+            chain.activity.cancel();
         }
     }
 
@@ -583,13 +583,14 @@ export class Orchestrator {
             }
         }
 
+        if (error != null)
+            activity.endWithError(error);
+
         activity.end(result);
 
-        if (activity.hasError)
-            error = activity.error;
-        else if (error != null) {
-            activity.endWithError(error);
-        }
+        const outcome = activity.outcome;
+        if (outcome.kind === "failed")
+            error = outcome.error;
 
         if (managing) {
 
@@ -768,6 +769,16 @@ class ActivityHaltSentinel {
     }
 }
 
+export type CancelCause = "halt" | "navigation";
+
+export type Outcome<T> =
+    | { readonly kind: "running" }
+    | { readonly kind: "returned", readonly value: T | undefined }
+    | { readonly kind: "cancelled", readonly by: CancelCause }
+    | { readonly kind: "failed", readonly error: any };
+
+const RUNNING: Outcome<any> = {kind: "running"};
+
 export class CooldownCounter {
 
     private _counter: number = 0;
@@ -801,18 +812,14 @@ export abstract class Activity<T = any> {
     private readonly _holds: DeregisterFunction[] = [];
     private readonly _ends: DeregisterFunction[] = [];
 
-    private _ended = false;
-    private _endValue: T | undefined = undefined;
+    private _outcome: Outcome<T> = RUNNING;
+    private _disposed = false;
     private readonly _endPromise = new ControllablePromise<any>();
 
     private readonly _inputs = new InputChannel();
 
     private _interrupt: UserInput | null = null;
     private _interruptAt = 0;
-
-    private _activityError: any = undefined;
-    private _activityHasError: boolean = false;
-    private _halted = false;
 
     readonly isSubordinate: boolean;
     readonly voiceInputMode: VoiceInputMode = VoiceInputMode.NoInput;
@@ -886,7 +893,7 @@ export abstract class Activity<T = any> {
         this._ends.push(fnw);
 
         return () => {
-            if (!this._ended)
+            if (!this._disposed)
                 removeArrayElement(this._ends, fnw);
         };
     }
@@ -898,10 +905,10 @@ export abstract class Activity<T = any> {
     async haltIfEnded(activity: Activity | null = null) {
         if (activity === null) {
             const context = this.orchestrator.getContext();
-            if (this._ended || (context && context.activity.ended))
+            if (this._disposed || (context && context.activity.ended))
                 this.halt();
         } else {
-            if (activity._ended)
+            if (activity._disposed)
                 this.halt();
         }
     }
@@ -987,19 +994,21 @@ export abstract class Activity<T = any> {
         }
     }
 
-    end(value: T | undefined = undefined, halted: boolean = false) {
+    private settle(outcome: Outcome<T>) {
+        if (this._outcome.kind === "running")
+            this._outcome = outcome;
+    }
 
-        if (this._ended)
+    private dispose(value: T | undefined) {
+
+        if (this._disposed)
             return;
 
-        this._ended = true;
+        this._disposed = true;
         this._inputs.dispose();
 
         try {
             this.endAllActivitiesAbove();
-
-            this._endValue = value;
-            this._halted = this._halted || halted;
 
             for (const promise of this._promises) {
                 promise.cancel();
@@ -1014,19 +1023,29 @@ export abstract class Activity<T = any> {
         }
     }
 
+    end(value: T | undefined = undefined) {
+        this.settle({kind: "returned", value});
+        this.dispose(value);
+    }
+
+    cancel(by: CancelCause = "navigation") {
+        this.settle({kind: "cancelled", by});
+        this.dispose(undefined);
+    }
+
     endWithError(err: any) {
 
         if (err == UnWrap)
             return;
 
-        if (this._halted) {
+        if (this._outcome.kind === "cancelled") {
             if (err instanceof ActivityHaltSentinel)
                 this.end(err.value);
-        } else if (!this._activityHasError) {
-            this._activityError = err;
-            this._activityHasError = true;
-            this.end(undefined, true);
+            return;
         }
+
+        this.settle({kind: "failed", error: err});
+        this.dispose(undefined);
     }
 
     getInterrupt(consume: boolean = true): UserInput | null {
@@ -1056,27 +1075,20 @@ export abstract class Activity<T = any> {
         return this._endPromise;
     }
 
+    get outcome(): Outcome<T> {
+        return this._outcome;
+    }
+
     get ended(): boolean {
-        return this._ended;
+        return this._disposed;
     }
 
     get isActive(): boolean {
-        return !this._ended;
-    }
-
-    //TODO: Rework around terminated.
-    // This property was supposed to indicate that activity was terminated unnaturally.
-    // But has now some double meaning...
-    get halted() {
-        return this._halted;
-    }
-
-    get hasError() {
-        return this._activityHasError;
+        return !this._disposed;
     }
 
     get error() {
-        return this._activityError;
+        return this._outcome.kind === "failed" ? this._outcome.error : undefined;
     }
 
     get isAttached() {
@@ -1098,7 +1110,7 @@ export abstract class Activity<T = any> {
 
     private makeActivityScopedTimer(timerFunction: any, fn: AnyFunction, timeout: number, context: Context | null = null): DeregisterFunction {
 
-        if (this._ended)
+        if (this._disposed)
             return NOOP;
 
         let repeated = timerFunction === setInterval;
@@ -1257,7 +1269,7 @@ export abstract class Activity<T = any> {
         if (isTokenStream(text))
             return this.sayStream(text, options);
 
-        if (this._ended)
+        if (this._disposed)
             return null;
 
         if (this._interrupt && Date.now() - this._interruptAt >= INPUT_REPLAY_TTL_MS)
@@ -1310,7 +1322,7 @@ export abstract class Activity<T = any> {
     // tears the group down the same way, and the ended-guard stops pulling tokens promptly.
     private async sayStream(tokens: TokenStream, options?: IExtendedSpeechOptions): Promise<UserInput | null> {
 
-        if (this._ended)
+        if (this._disposed)
             return null;
 
         const {stream: _stream, forwardInterrupt, ...clauseOptions} = options ?? {};
@@ -1319,7 +1331,7 @@ export abstract class Activity<T = any> {
         const ui = await this.asSayGroup(async () => {
             let buffer = "";
             try {
-                while (!this._ended) {
+                while (!this._disposed) {
                     const {value, done} = await iterator.next();
                     if (done)
                         break;
@@ -1536,14 +1548,14 @@ export abstract class Activity<T = any> {
     }
 
     haptic(signal: HapticSignal) {
-        if (this._ended)
+        if (this._disposed)
             return;
 
         return voxmate.audio.haptic(signal);
     }
 
     sound(sound: Sound) {
-        if (this._ended)
+        if (this._disposed)
             return;
         return voxmate.audio.sound(sound);
     }
@@ -1827,7 +1839,7 @@ export abstract class Activity<T = any> {
     }
 
     halt(value: any = undefined): never {
-        this._halted = true;
+        this.settle({kind: "cancelled", by: "halt"});
         throw new ActivityHaltSentinel(this, value);
     }
 

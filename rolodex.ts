@@ -308,17 +308,15 @@ export class Rolodex {
     async run(options: RolodexOptions = {}): Promise<any> {
         const activity = this.build(options);
         try {
-            const defaultReturn = options.defaultReturn ?? undefined;
-            const returnValue = await this.activity.exec(activity) ?? defaultReturn;
+            const returnValue = await this.activity.exec(activity) ?? options.defaultReturn;
 
-            if (activity.halted) {
-                this._halted = true;
-                if (this._haltHandler)
-                    return await this._haltHandler();
-                return options.haltReturn ?? returnValue;
-            }
+            if (activity.outcome.kind !== "cancelled")
+                return returnValue;
 
-            return returnValue;
+            this._halted = true;
+            if (this._haltHandler)
+                return await this._haltHandler();
+            return options.haltReturn ?? returnValue;
 
         } catch (e) {
             if (e instanceof RolodexUnwindToken && e.id === this.id) {
