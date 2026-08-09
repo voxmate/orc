@@ -16,13 +16,6 @@ export type ConditionExpression = (this: Activity) => Promise<boolean>
 export type ExtendedNameType = (() => Promise<void>) | ItemName;
 export type ActivateOptionAction = Action | AsyncAction
 
-interface IRolodexEntry {
-    activityDeclaration: IActivityDeclaration;
-    nameFunction: ExtendedNameType | null;
-    condition: ConditionExpression | null;
-    sound?: Sound;
-}
-
 class RolodexToken {
     constructor(public readonly id: number, public reason: string | IPrompt | undefined) {
     }
@@ -99,14 +92,63 @@ export interface RolodexOptions extends IPickVisitOptions<IActivityDeclaration> 
     upstreamRejectedInput?: Activity;
 }
 
+class Ring {
+
+    origin = 0;
+
+    private readonly entries: RolodexEntryBuilder[] = [];
+
+    get size(): number {
+        return this.entries.length;
+    }
+
+    admit(entry: RolodexEntryBuilder): RolodexEntryBuilder {
+        this.entries.push(entry);
+        return entry;
+    }
+
+    holds(entry: RolodexEntryBuilder): boolean {
+        return this.entries[entry.slot] === entry;
+    }
+
+    positionOf(slot: number): number {
+        return (slot - this.origin + this.size) % this.size;
+    }
+
+    at(position: number): RolodexEntryBuilder | null {
+        if (position < 0 || position >= this.size)
+            return null;
+        return this.entries[(this.origin + position) % this.size];
+    }
+
+    inRingOrder(): RolodexEntryBuilder[] {
+        const ordered: RolodexEntryBuilder[] = [];
+        for (let position = 0; position < this.size; position++)
+            ordered.push(this.at(position)!);
+        return ordered;
+    }
+}
+
 export class RolodexEntryBuilder {
 
-    constructor(private readonly rolodex: Rolodex, private readonly entry: IRolodexEntry, public index: number) {
+    readonly slot: number;
 
+    private condition: ConditionExpression | null = null;
+    private hintSound: Sound | undefined = undefined;
+
+    constructor(private readonly rolodex: Rolodex,
+                private readonly ring: Ring,
+                readonly declaration: IActivityDeclaration,
+                private readonly nameFunction: ExtendedNameType | null) {
+        this.slot = ring.size;
     }
 
     get rolodexId(): number {
         return this.rolodex.id;
+    }
+
+    get index(): number {
+        return this.ring.positionOf(this.slot);
     }
 
     first(condition: boolean = true): this {
@@ -116,14 +158,14 @@ export class RolodexEntryBuilder {
     }
 
     showWhen(condition: ConditionExpression): this {
-        this.entry.condition = condition;
+        this.condition = condition;
         return this;
     }
 
     expand(activation: AsyncAction): this {
-        this.entry.activityDeclaration.expandedActivity = RolodexExpandIndirectActivity;
-        this.entry.activityDeclaration.expandedParameters = [this.rolodexId, activation];
-        this.entry.sound = Sound.ExpandHint;
+        this.declaration.expandedActivity = RolodexExpandIndirectActivity;
+        this.declaration.expandedParameters = [this.rolodexId, activation];
+        this.hintSound = Sound.ExpandHint;
         return this;
     }
 
@@ -135,6 +177,32 @@ export class RolodexEntryBuilder {
         if (this.rolodex.size > 1)
             this.rolodex.goto(this.index + 1);
     }
+
+    async announce(activity: RollActivity, actor: Actor): Promise<void> {
+        await this.speakName(activity, actor);
+        if (this.hintSound)
+            activity.sound(this.hintSound);
+    }
+
+    async isHidden(activity: RollActivity): Promise<boolean> {
+        if (this.condition === null)
+            return false;
+        return !await this.condition.call(activity);
+    }
+
+    private async speakName(activity: RollActivity, actor: Actor): Promise<void> {
+
+        const name = this.nameFunction;
+        if (!name)
+            return;
+
+        const spoken = typeof name === "function" ? await name() : name;
+        if (spoken === null || spoken === undefined)
+            return;
+
+        if (typeof spoken === "string" || typeof spoken === "object")
+            await activity.say(spoken as any, {actor: actor});
+    }
 }
 
 type HaltHandler = (() => Promise<void>) | (() => void);
@@ -144,70 +212,37 @@ export class Rolodex {
 
     readonly id = Rolodex._rolodexIdGen++;
 
-    private _roller: IRolodexEntry[] = [];
-    private _steps: RolodexEntryBuilder[] = [];
+    private readonly _ring = new Ring();
     private _defaultActor: Actor = Actor.DynamicContent;
     private _lastUserInputSequence = 0;
-    private _lastUI: UserInput | null = null;
     private _title: IPickVisitTitle | undefined = undefined;
     private _haltHandler: HaltHandler | null = null;
     private _halted = false;
 
-    private addRolodexEntry(entry: IRolodexEntry): RolodexEntryBuilder {
-        this._roller.push(entry);
-        const step = new RolodexEntryBuilder(this, entry, this._roller.length - 1);
-        this._steps.push(step);
-        return step;
-    }
-
     private addEntry(name: ExtendedNameType, activity: IActivityConstructor, params: any[]): RolodexEntryBuilder {
-        return this.addRolodexEntry({
-            activityDeclaration: {
-                name: "",
-                activity: activity,
-                parameters: params,
-            },
-            nameFunction: name,
-            condition: null
-        });
+        const declaration: IActivityDeclaration = {
+            name: "",
+            activity: activity,
+            parameters: params
+        };
+        return this._ring.admit(new RolodexEntryBuilder(this, this._ring, declaration, name));
     }
 
     private build(options: RolodexOptions = {}): Activity {
 
-        if (this._roller.length === 0)
+        if (this._ring.size === 0)
             return new RolodexNOOPActivity();
 
         const rolodexId = this.id;
         const that = this;
 
-        const visitHandler = async function (item: any, idx: number): Promise<UserInput | null> {
-            const entry = that._roller[idx];
+        const entries = this._ring.inRingOrder();
+        const activityList = entries.map(entry => entry.declaration);
+
+        const visitHandler = async function (_item: any, idx: number): Promise<UserInput | null> {
             return that.activity.asSayGroup(async () => {
                 try {
-                    const nf = entry.nameFunction;
-
-                    if (nf) {
-                        if (typeof nf === "string")
-                            await that.activity.say(nf, {actor: that._defaultActor});
-
-                        if (typeof nf === "object") // Must be an IPrompt
-                            await that.activity.say(nf, {actor: that._defaultActor});
-
-                        if (typeof nf === "function") {
-                            const result = await nf();
-
-                            if (typeof result === "string")
-                                await that.activity.say(result, {actor: that._defaultActor});
-
-                            if (typeof result === "object") // Must be an IPrompt
-                                await that.activity.say(result, {actor: that._defaultActor});
-                        }
-                    }
-
-                    if (entry.sound) {
-                        that.activity.sound(entry.sound);
-                    }
-
+                    await entries[idx].announce(that.activity, that._defaultActor);
                 } catch (e) {
                     if (e instanceof RolodexGotoToken) {
                         if (e.id === rolodexId) {
@@ -220,21 +255,8 @@ export class Rolodex {
             });
         };
 
-        const activityList: IActivityDeclaration[] = [];
-        for (let entry of this._roller)
-            activityList.push(entry.activityDeclaration);
-
-        async function isItemHidden(activity: IActivityDeclaration) {
-            const idx = activityList.indexOf(activity);
-            const entry = that._roller[idx];
-            if (entry.condition === null)
-                return false;
-
-            return !await entry.condition.call(that.activity);
-        }
-
-        function notifyMove(_idx: number, ui: UserInput | null) {
-            that._lastUI = ui;
+        async function isItemHidden(declaration: IActivityDeclaration) {
+            return entries[activityList.indexOf(declaration)].isHidden(that.activity);
         }
 
         const fullOptions: IPickVisitOptions<IActivityDeclaration> = {
@@ -242,8 +264,7 @@ export class Rolodex {
             title: this._title,
             ...options,
             breakKey: this.id,
-            isItemHidden: isItemHidden,
-            notifyMove: notifyMove
+            isItemHidden: isItemHidden
         };
 
         return new PickVisitActivity(activityList, fullOptions);
@@ -253,11 +274,7 @@ export class Rolodex {
     }
 
     get size(): number {
-        return this._roller.length;
-    }
-
-    get lastUI(): UserInput | null {
-        return this._lastUI;
+        return this._ring.size;
     }
 
     setActor(actor: Actor): this {
@@ -346,21 +363,13 @@ export class Rolodex {
         if (!option)
             throw Error("invalid option");
 
-        if (this.id !== option.rolodexId || this._steps.length < 1)
+        if (this.id !== option.rolodexId || this._ring.size < 1)
             throw Error("Element not member of this Rolodex");
 
-        let shifts = 0;
-        while (this._steps[0] !== option && shifts < this._steps.length) {
-            shifts++;
-            this._steps.unshift(this._steps.pop()!);
-            this._roller.unshift(this._roller.pop()!);
-        }
-
-        if (this._steps[0] !== option)
+        if (!this._ring.holds(option))
             throw Error("Element not member of this Rolodex. Internal Error");
 
-        for (let i = 0; i < this._steps.length; i++)
-            this._steps[i].index = i;
+        this._ring.origin = option.slot;
     }
 
     async paginate(idx: number, total: number = -1, what: string = "") {
@@ -368,11 +377,11 @@ export class Rolodex {
     }
 
     goto(index: number) {
-        this._steps[index % this.size].goto();
+        this._ring.at(index % this.size)!.goto();
     }
 
     getStep(index: number): RolodexEntryBuilder | null {
-        return this._steps[index] ?? null;
+        return this._ring.at(index);
     }
 
     onHalt(haltHandler: HaltHandler) {

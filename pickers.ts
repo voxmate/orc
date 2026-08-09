@@ -41,7 +41,7 @@ export interface IPickerConfig<T> {
     breakRight?: boolean;
     breakKey?: number;          // Matchable Property for Control-Flow Exceptions
     autoskip?: boolean;         // Skips to the next option automatically. Ends at last option. Disabled by default.
-    notifyMove?: (idx: number, ui: UserInput | null) => void;
+    notifyMove?: (idx: number) => void;
 
     largeJumpStepSize?: number;
     throwRejectedInput?: boolean;
@@ -201,7 +201,7 @@ export class PickOneActivity<T> extends Activity<T> {
             return item;
         }
 
-        async function move(step: number, ui: UserInput | null = null): Promise<boolean> {
+        async function move(step: number): Promise<boolean> {
 
             let moveCount = 0;
 
@@ -220,7 +220,7 @@ export class PickOneActivity<T> extends Activity<T> {
             } while (await isItemHidden(getItem(idx)));
 
             if (config.notifyMove)
-                config.notifyMove(idx, ui);
+                config.notifyMove(idx);
 
             return true;
         }
@@ -295,14 +295,14 @@ export class PickOneActivity<T> extends Activity<T> {
                     case Gesture.Down:
                         await haptic();
 
-                        if (!await move(1, ui))
+                        if (!await move(1))
                             return undefined;
 
                         break;
 
                     case Gesture.DoubleUp:
                         await haptic();
-                        if (!await move(-largeStep, ui)) {
+                        if (!await move(-largeStep)) {
                             return undefined;
                         }
                         break;
@@ -310,14 +310,14 @@ export class PickOneActivity<T> extends Activity<T> {
 
                     case Gesture.DoubleDown:
                         await haptic();
-                        if (!await move(largeStep, ui)) {
+                        if (!await move(largeStep)) {
                             return undefined;
                         }
                         break;
 
                     case Gesture.Up:
                         await haptic();
-                        if (!await move(-1, ui))
+                        if (!await move(-1))
                             return undefined;
                         break;
 
@@ -330,7 +330,7 @@ export class PickOneActivity<T> extends Activity<T> {
                         } else break;
 
                     case Gesture.Poke:
-                        if (!await move(0, ui))
+                        if (!await move(0))
                             return undefined;
                         continue;
 
@@ -416,7 +416,7 @@ export class PickVisitActivity extends PickOneActivity<IActivityDeclaration> {
 
                     idx = items.indexOf(item);
                     if (config.notifyMove)
-                        config.notifyMove(idx, null);
+                        config.notifyMove(idx);
                 } else {
 
                     const item = await this.pick(items, config);
@@ -425,7 +425,7 @@ export class PickVisitActivity extends PickOneActivity<IActivityDeclaration> {
 
                     idx = items.indexOf(item);
                     if (config.notifyMove)
-                        config.notifyMove(idx, null);
+                        config.notifyMove(idx);
 
                     const result = await picked(item);
                     if (result !== undefined)
@@ -439,7 +439,7 @@ export class PickVisitActivity extends PickOneActivity<IActivityDeclaration> {
                     if (e.breakKey === this.config.breakKey) {
                         idx = e.index;
                         if (config.notifyMove)
-                            config.notifyMove(idx, null);
+                            config.notifyMove(idx);
                         unhandled = false;
                     }
                 }
