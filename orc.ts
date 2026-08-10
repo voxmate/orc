@@ -26,7 +26,7 @@ import {removeArrayElement} from "@voxmate/voxmate/utility/array";
 import {IDict} from "@voxmate/voxmate/utility/types";
 import {zoning} from "@voxmate/voxmate/utility/zone";
 import {AsyncAction} from "./types";
-import {HALT_SENTINEL, InputChannel} from "./InputChannel";
+import {HALT_SENTINEL, InputChannel, type InputClaim} from "./InputChannel";
 import {segmentClauses, STREAM_SEGMENT_MAX_CHARS} from "./sayStream";
 
 const ORC_LS_NAMESPACE = "__voxmate_orc";
@@ -854,17 +854,12 @@ export class CooldownCounter {
     }
 }
 
-function armLane(channel: InputChannel, lane: Promise<UserInput>): (taken: UserInput | null) => void {
-
-    let delivered: UserInput | null = null;
-    lane.then(ui => delivered = ui, () => undefined);
-
-    return taken => {
-        channel.release(lane);
-        if (delivered && delivered !== taken)
-            channel.restore(delivered);
-    };
-}
+type InputLease = {
+    readonly promise: Promise<UserInput>;
+    awaitWithin(duration: number): Promise<UserInput | null>;
+    commit(taken: UserInput): void;
+    abandon(): void;
+};
 
 export abstract class Activity<T = any> {
 
@@ -1224,11 +1219,29 @@ export abstract class Activity<T = any> {
     // Utility Functions
 
     async delay(timeout: number): Promise<undefined> {
-        const turn = this.orchestrator.getContext().turn;
-        if (turn?.isLive)
-            this._inputs.queue(await this.getWithTimeout(timeout));
-        else
+
+        if (!this.orchestrator.getContext().turn?.isLive) {
             await this.wrap(voxmate.task.delay(timeout));
+            return undefined;
+        }
+
+        const carried = this.getInterrupt();
+        if (carried) {
+            this.routeInterrupt(carried);
+            return undefined;
+        }
+
+        const lease = this.leaseInput();
+        try {
+            const ui = await lease.awaitWithin(timeout);
+            const turn = this.orchestrator.getContext().turn;
+            if (ui && turn?.isLive) {
+                lease.commit(ui);
+                turn.interruptWith(ui);
+            }
+        } finally {
+            lease.abandon();
+        }
 
         return undefined;
     }
@@ -1317,11 +1330,11 @@ export abstract class Activity<T = any> {
                     throw e;
 
                 if (e == "tts-error") {
-                    const armed = this.armInput();
+                    const lease = this.leaseInput();
                     try {
-                        await armed.promise;
+                        lease.commit(await lease.promise);
                     } finally {
-                        armed.release();
+                        lease.abandon();
                     }
                     retry = true;
                 } else throw e;
@@ -1477,33 +1490,43 @@ export abstract class Activity<T = any> {
         return this._inputs.input(ui);
     }
 
-    private armInput(): { promise: Promise<UserInput>, release: () => void } {
+    private leaseInput(): InputLease {
 
-        const own = this._inputs.next();
-
+        const own = this._inputs.claim();
         const ctx = this.orchestrator.getContext();
+
         if (this === ctx.activity)
-            return {
-                promise: this.haltOwnerWhenLaneCloses(this, this.wrapAny(own)),
-                release: () => this._inputs.release(own),
-            };
+            return this.leaseOver([own], this.haltOwnerWhenLaneCloses(this, this.wrapAny(own.promise)));
 
-        const other = ctx.activity._inputs.next();
-        const surrenderOwn = armLane(this._inputs, own);
-        const surrenderOther = armLane(ctx.activity._inputs, other);
+        const other = ctx.activity._inputs.claim();
+        return this.leaseOver([own, other], this.race(
+            this.haltOwnerWhenLaneCloses(this, this.wrapAny(own.promise, false)),
+            this.haltOwnerWhenLaneCloses(ctx.activity, this.wrapAny(other.promise, false))));
+    }
 
-        let taken: UserInput | null = null;
+    private leaseOver(claims: InputClaim[], promise: Promise<UserInput>): InputLease {
         return {
-            promise: this.race(
-                this.haltOwnerWhenLaneCloses(this, this.wrapAny(own, false)),
-                this.haltOwnerWhenLaneCloses(ctx.activity, this.wrapAny(other, false)))
-                .then(ui => {
-                    taken = ui;
-                    return ui;
-                }),
-            release: () => {
-                surrenderOwn(taken);
-                surrenderOther(taken);
+            promise: promise,
+            awaitWithin: async duration => {
+                const settled = await this.race<UserInput | null>(promise, this.timeout<UserInput | null>(null, duration));
+                if (settled)
+                    return settled;
+                for (const claim of claims)
+                    if (claim.held)
+                        return claim.held;
+                return null;
+            },
+            commit: taken => {
+                for (const claim of claims) {
+                    if (claim.held === taken)
+                        claim.commit();
+                    else
+                        claim.abandon();
+                }
+            },
+            abandon: () => {
+                for (const claim of claims)
+                    claim.abandon();
             },
         };
     }
@@ -1524,14 +1547,15 @@ export abstract class Activity<T = any> {
         if (interrupt)
             return this.routeInterrupt(interrupt);
 
-        const armed = this.armInput();
+        const lease = this.leaseInput();
         try {
-            const ui = await this.withTimeout(null, timeout, armed.promise);
+            const ui = await lease.awaitWithin(timeout);
             if (!ui)
                 return null;
+            lease.commit(ui);
             return this.routeInterrupt(ui);
         } finally {
-            armed.release();
+            lease.abandon();
         }
     }
 
@@ -1541,11 +1565,13 @@ export abstract class Activity<T = any> {
         if (interrupt)
             return this.routeInterrupt(interrupt)!;
 
-        const armed = this.armInput();
+        const lease = this.leaseInput();
         try {
-            return this.routeInterrupt(await armed.promise)!;
+            const ui = await lease.promise;
+            lease.commit(ui);
+            return this.routeInterrupt(ui)!;
         } finally {
-            armed.release();
+            lease.abandon();
         }
     }
 
@@ -1996,11 +2022,13 @@ export abstract class Activity<T = any> {
     }
 
     async getNextInput(): Promise<UserInput> {
-        const armed = this.armInput();
+        const lease = this.leaseInput();
         try {
-            return await armed.promise;
+            const ui = await lease.promise;
+            lease.commit(ui);
+            return ui;
         } finally {
-            armed.release();
+            lease.abandon();
         }
     }
 

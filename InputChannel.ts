@@ -10,15 +10,27 @@ export const HALT_SENTINEL = Symbol("HALT");
 // window — every layer shares one anchor rather than composing its own.
 export const INPUT_REPLAY_TTL_MS = 1500;
 
-interface InputTap {
+export type InputClaim = {
+    readonly promise: Promise<UserInput>;
+    readonly held: UserInput | null;
+    commit(): void;
+    abandon(): void;
+};
+
+type InputTap = {
     predicate: (ui: UserInput) => boolean;
     handler: (ui: UserInput) => void;
-}
+};
+
+type LiveClaim = {
+    offer(ui: UserInput): boolean;
+    halt(): void;
+};
 
 export class InputChannel {
 
     private _disposed = false;
-    private inputAwaiter: ControllablePromise<UserInput> | null = null;
+    private claims: LiveClaim[] = [];
     private queued: UserInput | null = null;
     private carried: UserInput | null = null;
 
@@ -41,11 +53,9 @@ export class InputChannel {
             }
         }
 
-        if (this.inputAwaiter && !this.inputAwaiter.resolved) {
-            this.inputAwaiter.resolve(ui);
-            this.inputAwaiter = null;
+        const newest = this.claims[this.claims.length - 1];
+        if (newest && newest.offer(ui))
             return true;
-        }
 
         this.queued = ui;
         return true;
@@ -53,11 +63,6 @@ export class InputChannel {
 
     queue(ui: UserInput | null) {
         if (ui && !this._disposed)
-            this.queued = ui;
-    }
-
-    restore(ui: UserInput) {
-        if (!this._disposed && !this.queued)
             this.queued = ui;
     }
 
@@ -72,30 +77,49 @@ export class InputChannel {
         return this.takeFresh(held);
     }
 
-    next(): Promise<UserInput> {
+    claim(): InputClaim {
+
+        const promise = new ControllablePromise<UserInput>();
 
         if (this._disposed) {
-            const promise = new ControllablePromise<UserInput>();
             promise.reject(HALT_SENTINEL);
-            return promise;
+            return {promise: promise, held: null, commit: () => undefined, abandon: () => undefined};
         }
 
         const queued = this.queued;
         this.queued = null;
-        const replay = this.takeFresh(queued);
-        if (replay) {
-            const promise = new ControllablePromise<UserInput>();
-            promise.resolve(replay);
-            return promise;
-        }
 
-        this.inputAwaiter = new ControllablePromise<UserInput>();
-        return this.inputAwaiter;
-    }
+        let held = this.takeFresh(queued);
+        if (held)
+            promise.resolve(held);
 
-    release(awaiter: Promise<UserInput>) {
-        if (this.inputAwaiter === awaiter)
-            this.inputAwaiter = null;
+        const live: LiveClaim = {
+            offer: ui => {
+                if (held)
+                    return false;
+                held = ui;
+                promise.resolve(ui);
+                return true;
+            },
+            halt: () => promise.reject(HALT_SENTINEL),
+        };
+        this.claims.push(live);
+
+        const close = (): UserInput | null => {
+            const owned = held;
+            held = null;
+            removeArrayElement(this.claims, live);
+            return owned;
+        };
+
+        return {
+            promise: promise,
+            get held() {
+                return held;
+            },
+            commit: () => void close(),
+            abandon: () => this.returnClaimed(close()),
+        };
     }
 
     tap(predicate: (ui: UserInput) => boolean, handler: (ui: UserInput) => void): DeregisterFunction {
@@ -107,6 +131,14 @@ export class InputChannel {
     observe(handler: (ui: UserInput) => void): DeregisterFunction {
         this.observers.push(handler);
         return () => removeArrayElement(this.observers, handler);
+    }
+
+    private returnClaimed(ui: UserInput | null) {
+        if (!ui || this._disposed)
+            return;
+        if (this.queued && this.queued.origin > ui.origin)
+            return;
+        this.queued = ui;
     }
 
     private takeFresh(held: UserInput | null): UserInput | null {
@@ -121,9 +153,9 @@ export class InputChannel {
         this.carried = null;
         this.taps = [];
         this.observers = [];
-        if (this.inputAwaiter) {
-            this.inputAwaiter.reject(HALT_SENTINEL);
-            this.inputAwaiter = null;
-        }
+        const live = this.claims;
+        this.claims = [];
+        for (const claim of live)
+            claim.halt();
     }
 }

@@ -2,6 +2,10 @@ import {afterEach, beforeEach, describe, expect, test, vi} from "vitest";
 import type {UserInput} from "@voxmate/voxmate";
 import {HALT_SENTINEL, INPUT_REPLAY_TTL_MS, InputChannel} from "./InputChannel";
 
+function nextOf(ch: InputChannel): Promise<UserInput> {
+    return ch.claim().promise;
+}
+
 function mk(seq: number, kind: UserInput["kind"] = "gesture", origin: number = Date.now()): UserInput {
     return {sequence: seq, isInterrupt: false, kind, origin} as unknown as UserInput;
 }
@@ -30,7 +34,7 @@ describe("rendezvous (last-consumer-wins)", () => {
 
     test("a waiting consumer receives the next input", async () => {
         const ch = new InputChannel();
-        const awaiter = track(ch.next());
+        const awaiter = track(nextOf(ch));
         const ui = mk(1);
 
         expect(ch.input(ui)).toBe(true);
@@ -41,8 +45,8 @@ describe("rendezvous (last-consumer-wins)", () => {
 
     test("a fresh next() orphans the previous awaiter; input goes to the newest", async () => {
         const ch = new InputChannel();
-        const orphaned = track(ch.next());
-        const current = track(ch.next());
+        const orphaned = track(nextOf(ch));
+        const current = track(nextOf(ch));
         const ui = mk(1);
 
         ch.input(ui);
@@ -58,7 +62,7 @@ describe("rendezvous (last-consumer-wins)", () => {
 
         expect(ch.input(ui)).toBe(true);
 
-        const replay = track(ch.next());
+        const replay = track(nextOf(ch));
         await flush();
         expect(replay.value).toBe(ui);
     });
@@ -69,11 +73,11 @@ describe("rendezvous (last-consumer-wins)", () => {
         const latest = mk(2);
         ch.input(latest);
 
-        const first = track(ch.next());
+        const first = track(nextOf(ch));
         await flush();
         expect(first.value).toBe(latest);
 
-        const second = track(ch.next());
+        const second = track(nextOf(ch));
         await flush();
         expect(second.done).toBe(false);
     });
@@ -91,7 +95,7 @@ describe("buffer freshness TTL", () => {
         ch.input(ui);
 
         vi.setSystemTime(INPUT_REPLAY_TTL_MS - 1);
-        const replay = track(ch.next());
+        const replay = track(nextOf(ch));
         await flush();
         expect(replay.value).toBe(ui);
     });
@@ -102,7 +106,7 @@ describe("buffer freshness TTL", () => {
         ch.input(mk(1));
 
         vi.setSystemTime(INPUT_REPLAY_TTL_MS);
-        const stale = track(ch.next());
+        const stale = track(nextOf(ch));
         await flush();
         expect(stale.done).toBe(false);
 
@@ -118,46 +122,126 @@ describe("buffer freshness TTL", () => {
         ch.input(mk(1));
 
         vi.setSystemTime(INPUT_REPLAY_TTL_MS + 1000);
-        track(ch.next());
+        track(nextOf(ch));
         await flush();
 
         vi.setSystemTime(INPUT_REPLAY_TTL_MS + 1000);
-        const again = track(ch.next());
+        const again = track(nextOf(ch));
         await flush();
         expect(again.done).toBe(false);
     });
 });
 
-describe("release identity-guard", () => {
+describe("claim lifecycle", () => {
 
-    test("releasing the current awaiter frees the channel", async () => {
+    test("abandoning the live claim frees the channel", async () => {
         const ch = new InputChannel();
-        const awaiter = ch.next();
-        const tracked = track(awaiter);
+        const claim = ch.claim();
+        const tracked = track(claim.promise);
 
-        ch.release(awaiter);
+        claim.abandon();
         const ui = mk(1);
         expect(ch.input(ui)).toBe(true);
         await flush();
 
         expect(tracked.done).toBe(false);
 
-        const next = track(ch.next());
+        const next = track(nextOf(ch));
         await flush();
         expect(next.value).toBe(ui);
     });
 
-    test("releasing a stale awaiter is a no-op", async () => {
+    test("abandoning an older claim leaves the newest one arming the channel", async () => {
         const ch = new InputChannel();
-        const stale = ch.next();
-        const current = track(ch.next());
+        const stale = ch.claim();
+        const current = track(ch.claim().promise);
 
-        ch.release(stale);
+        stale.abandon();
         const ui = mk(1);
         ch.input(ui);
         await flush();
 
         expect(current.value).toBe(ui);
+    });
+
+    test("a claim owns what it was handed until it commits", async () => {
+        const ch = new InputChannel();
+        const claim = ch.claim();
+        const ui = mk(1);
+
+        ch.input(ui);
+        await flush();
+
+        expect(claim.held).toBe(ui);
+        claim.commit();
+        expect(claim.held).toBeNull();
+
+        const next = track(nextOf(ch));
+        await flush();
+        expect(next.done).toBe(false);
+    });
+
+    test("abandoning a claim that was handed an input returns it to the channel", async () => {
+        const ch = new InputChannel();
+        const claim = ch.claim();
+        const ui = mk(1);
+
+        ch.input(ui);
+        await flush();
+        claim.abandon();
+
+        const next = track(nextOf(ch));
+        await flush();
+        expect(next.value).toBe(ui);
+    });
+
+    test("an abandoned input yields to a newer one that landed while it was claimed", async () => {
+        const ch = new InputChannel();
+        const claim = ch.claim();
+        const older = mk(1, "gesture", Date.now() - 100);
+        const newer = mk(2, "gesture", Date.now());
+
+        ch.input(older);
+        ch.input(newer);
+        await flush();
+
+        expect(claim.held).toBe(older);
+        claim.abandon();
+
+        const next = track(nextOf(ch));
+        await flush();
+        expect(next.value).toBe(newer);
+    });
+
+    test("a full claim does not take a second input", async () => {
+        const ch = new InputChannel();
+        const claim = ch.claim();
+        const first = mk(1);
+        const second = mk(2);
+
+        ch.input(first);
+        ch.input(second);
+        await flush();
+
+        expect(claim.held).toBe(first);
+        claim.commit();
+
+        const next = track(nextOf(ch));
+        await flush();
+        expect(next.value).toBe(second);
+    });
+
+    test("closing the newest claim hands the channel back to the one underneath", async () => {
+        const ch = new InputChannel();
+        const outer = track(ch.claim().promise);
+        const inner = ch.claim();
+
+        inner.abandon();
+        const ui = mk(1);
+        ch.input(ui);
+        await flush();
+
+        expect(outer.value).toBe(ui);
     });
 });
 
@@ -165,7 +249,7 @@ describe("taps (LIFO claiming)", () => {
 
     test("a matching tap claims the input; nothing reaches the awaiter or buffer", async () => {
         const ch = new InputChannel();
-        const awaiter = track(ch.next());
+        const awaiter = track(nextOf(ch));
         const claimed: UserInput[] = [];
         ch.tap(() => true, ui => claimed.push(ui));
 
@@ -176,7 +260,7 @@ describe("taps (LIFO claiming)", () => {
         expect(claimed).toEqual([ui]);
         expect(awaiter.done).toBe(false);
 
-        const next = track(ch.next());
+        const next = track(nextOf(ch));
         await flush();
         expect(next.done).toBe(false);
     });
@@ -194,7 +278,7 @@ describe("taps (LIFO claiming)", () => {
 
     test("a non-matching tap is skipped; input flows to the rendezvous", async () => {
         const ch = new InputChannel();
-        const awaiter = track(ch.next());
+        const awaiter = track(nextOf(ch));
         const claimed: UserInput[] = [];
         ch.tap(ui => ui.kind === "keyPress", ui => claimed.push(ui));
 
@@ -214,7 +298,7 @@ describe("taps (LIFO claiming)", () => {
         ch.input(mk(1));
         untap();
 
-        const awaiter = track(ch.next());
+        const awaiter = track(nextOf(ch));
         const ui = mk(2);
         ch.input(ui);
         await flush();
@@ -230,7 +314,7 @@ describe("observers (non-claiming)", () => {
         const ch = new InputChannel();
         const seen: UserInput[] = [];
         ch.observe(ui => seen.push(ui));
-        const awaiter = track(ch.next());
+        const awaiter = track(nextOf(ch));
 
         const ui = mk(1);
         ch.input(ui);
@@ -269,7 +353,7 @@ describe("dispose", () => {
 
     test("a live awaiter rejects with HALT on dispose", async () => {
         const ch = new InputChannel();
-        const awaiter = track(ch.next());
+        const awaiter = track(nextOf(ch));
 
         ch.dispose();
         await flush();
@@ -281,7 +365,7 @@ describe("dispose", () => {
         const ch = new InputChannel();
         ch.dispose();
 
-        const awaiter = track(ch.next());
+        const awaiter = track(nextOf(ch));
         await flush();
         expect(awaiter.reason).toBe(HALT_SENTINEL);
     });
@@ -309,7 +393,7 @@ describe("dispose", () => {
 
     test("input arriving after dispose is not claimed by the halted awaiter", async () => {
         const ch = new InputChannel();
-        const awaiter = track(ch.next());
+        const awaiter = track(nextOf(ch));
 
         ch.dispose();
         await flush();
@@ -325,7 +409,7 @@ describe("dispose", () => {
         ch.input(mk(1));
         ch.dispose();
 
-        const awaiter = track(ch.next());
+        const awaiter = track(nextOf(ch));
         await flush();
         expect(awaiter.value).toBeUndefined();
         expect(awaiter.reason).toBe(HALT_SENTINEL);
@@ -339,7 +423,7 @@ describe("queue (input nobody was listening for)", () => {
         const ui = mk(1);
         ch.queue(ui);
 
-        const awaiter = track(ch.next());
+        const awaiter = track(nextOf(ch));
         await flush();
         expect(awaiter.value).toBe(ui);
     });
@@ -349,7 +433,7 @@ describe("queue (input nobody was listening for)", () => {
         ch.dispose();
         ch.queue(mk(1));
 
-        const awaiter = track(ch.next());
+        const awaiter = track(nextOf(ch));
         await flush();
         expect(awaiter.reason).toBe(HALT_SENTINEL);
     });
@@ -362,7 +446,7 @@ describe("queue (input nobody was listening for)", () => {
             ch.queue(mk(1));
 
             vi.setSystemTime(INPUT_REPLAY_TTL_MS);
-            const stale = track(ch.next());
+            const stale = track(nextOf(ch));
             await flush();
             expect(stale.done).toBe(false);
         } finally {
@@ -385,7 +469,7 @@ describe("single-origin freshness (windows don't compose)", () => {
         ch.input(ui);
 
         vi.setSystemTime(INPUT_REPLAY_TTL_MS);
-        const stale = track(ch.next());
+        const stale = track(nextOf(ch));
         await flush();
         expect(stale.done).toBe(false);
     });
@@ -400,7 +484,7 @@ describe("single-origin freshness (windows don't compose)", () => {
         ch.queue(ui);
 
         vi.setSystemTime(INPUT_REPLAY_TTL_MS);
-        const stale = track(ch.next());
+        const stale = track(nextOf(ch));
         await flush();
         expect(stale.done).toBe(false);
     });
@@ -411,7 +495,7 @@ describe("single-origin freshness (windows don't compose)", () => {
         const ui = mk(1, "gesture", 0);
         ch.input(ui);
 
-        const stale = track(ch.next());
+        const stale = track(nextOf(ch));
         await flush();
         expect(stale.done).toBe(false);
     });
@@ -426,7 +510,7 @@ describe("single-origin freshness (windows don't compose)", () => {
         ch.queue(ui);
 
         vi.setSystemTime(INPUT_REPLAY_TTL_MS - 1);
-        const replay = track(ch.next());
+        const replay = track(nextOf(ch));
         await flush();
         expect(replay.value).toBe(ui);
     });
@@ -505,7 +589,7 @@ describe("lane separation", () => {
         const ch = new InputChannel();
         ch.carry(mk(1));
 
-        const awaiter = track(ch.next());
+        const awaiter = track(nextOf(ch));
         await flush();
         expect(awaiter.done).toBe(false);
     });
@@ -518,7 +602,7 @@ describe("lane separation", () => {
         ch.queue(queued);
 
         expect(ch.takeCarried()).toBe(carried);
-        const awaiter = track(ch.next());
+        const awaiter = track(nextOf(ch));
         await flush();
         expect(awaiter.value).toBe(queued);
     });

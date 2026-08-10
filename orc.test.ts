@@ -1,4 +1,4 @@
-import {beforeEach, describe, expect, test, vi} from "vitest";
+import {afterEach, beforeEach, describe, expect, test, vi} from "vitest";
 
 const hoisted = vi.hoisted(() => {
     const grounded: number[] = [];
@@ -44,9 +44,19 @@ class DetachedActivity extends ThunkActivity {
         super(async () => undefined);
     }
 
+    private context: any = null;
+
     private readonly stubOrchestrator = {
-        getContext: () => ({activity: this.contextActivity ?? this}),
-        wrap: (_context: any, fn: () => Promise<any>) => fn(),
+        getContext: () => this.context ?? {activity: this.contextActivity ?? this},
+        wrap: async (context: any, fn: () => Promise<any>) => {
+            const previous = this.context;
+            this.context = context;
+            try {
+                return await fn();
+            } finally {
+                this.context = previous;
+            }
+        },
         isAttached: () => false
     };
 
@@ -75,6 +85,27 @@ function pendingVoxmatePromise<T>() {
 
 function tick(): Promise<void> {
     return new Promise(resolve => setTimeout(resolve, 0));
+}
+
+async function flush(n: number = 12): Promise<void> {
+    for (let i = 0; i < n; ++i)
+        await Promise.resolve();
+}
+
+function track<T>(promise: Promise<T>): { value?: T; reason?: unknown; done: boolean } {
+    const state: { value?: T; reason?: unknown; done: boolean } = {done: false};
+    promise.then(v => {
+        state.value = v;
+        state.done = true;
+    }, r => {
+        state.reason = r;
+        state.done = true;
+    });
+    return state;
+}
+
+function gesture(sequence: number): any {
+    return {sequence: sequence, isInterrupt: false, kind: "gesture", origin: Date.now()};
 }
 
 function linkOf(activity: Activity, stack: Activity[] = []) {
@@ -247,11 +278,7 @@ describe("runInIsolation", () => {
     });
 });
 
-describe("dual-lane armInput", () => {
-
-    function gesture(sequence: number): any {
-        return {sequence: sequence, isInterrupt: false, kind: "gesture", origin: Date.now()};
-    }
+describe("dual-lane input leases", () => {
 
     test("a subordinate get() does not swallow the queued input of the lane it loses", async () => {
         const context = isolatedActivity();
@@ -290,6 +317,220 @@ describe("dual-lane armInput", () => {
         const survivor = await Promise.race([loser.get(), tick().then(() => "lost")]);
 
         expect(survivor).toBe(stranded);
+    });
+
+    test("the context's in-flight get() waits behind the subordinate's claim", async () => {
+        const context = isolatedActivity();
+        const listener = isolatedActivity(context);
+
+        const contextWaiting = track(context.get());
+        await flush();
+
+        const listenerWaiting = track(listener.get());
+        await flush();
+
+        const ui = gesture(1);
+        context.input(ui);
+        await flush();
+
+        expect(listenerWaiting.value).toBe(ui);
+        expect(contextWaiting.done).toBe(false);
+    });
+
+    test("the context's get() is served again once the subordinate lease closes", async () => {
+        const context = isolatedActivity();
+        const listener = isolatedActivity(context);
+
+        const contextWaiting = track(context.get());
+        await flush();
+
+        const listenerWaiting = track(listener.get());
+        await flush();
+
+        context.input(gesture(1));
+        await flush();
+        expect(listenerWaiting.done).toBe(true);
+
+        const later = gesture(2);
+        context.input(later);
+        await flush();
+
+        expect(contextWaiting.value).toBe(later);
+    });
+
+    test("the context lane serves its next input cleanly once a dual-lane get resolves", async () => {
+        const context = isolatedActivity();
+        const listener = isolatedActivity(context);
+
+        const waiting = track(listener.get());
+        await flush();
+
+        context.input(gesture(1));
+        listener.input(gesture(2));
+        await flush();
+
+        const stranger = gesture(3);
+        context.input(stranger);
+
+        await flush();
+        expect(waiting.done).toBe(true);
+
+        const served = track(context.get());
+        await flush();
+        expect(served.value).toBe(stranger);
+    });
+});
+
+describe("getWithTimeout deadline arbitration", () => {
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    test("single-lane: an input landing in the same drain as the timeout is returned, not lost", async () => {
+        const a = isolatedActivity();
+
+        const waiting = track(a.getWithTimeout(1000));
+        await flush();
+
+        vi.advanceTimersByTime(1000);
+        const ui = gesture(1);
+        a.input(ui);
+
+        await flush();
+        expect(waiting.value).toBe(ui);
+    });
+
+    test("dual-lane: the same interleaving is returned too", async () => {
+        const context = isolatedActivity();
+        const listener = isolatedActivity(context);
+
+        const waiting = track(listener.getWithTimeout(1000));
+        await flush();
+
+        vi.advanceTimersByTime(1000);
+        const ui = gesture(1);
+        listener.input(ui);
+
+        await flush();
+        expect(waiting.value).toBe(ui);
+    });
+
+    test("dual-lane: an input delivered many microtasks after the deadline is still returned", async () => {
+        const context = isolatedActivity();
+        const listener = isolatedActivity(context);
+
+        const waiting = track(listener.getWithTimeout(1000));
+        await flush();
+
+        vi.advanceTimersByTime(1000);
+        await Promise.resolve();
+        await Promise.resolve();
+        const ui = gesture(1);
+        listener.input(ui);
+
+        await flush();
+        expect(waiting.value).toBe(ui);
+    });
+
+    test("expired leases do not pile up on the channel", async () => {
+        const a = isolatedActivity();
+
+        for (let i = 0; i < 5; ++i) {
+            const waiting = track(a.getWithTimeout(1000));
+            vi.advanceTimersByTime(1000);
+            await flush();
+            expect(waiting.value).toBeNull();
+        }
+
+        const waiting = track(a.get());
+        await flush();
+        const ui = gesture(9);
+        a.input(ui);
+        await flush();
+
+        expect(waiting.value).toBe(ui);
+    });
+
+    test("an input arriving after the deadline but before teardown is left on the channel", async () => {
+        const a = isolatedActivity();
+
+        const waiting = track(a.getWithTimeout(1000));
+        await flush();
+
+        vi.advanceTimersByTime(1000);
+        await flush();
+        expect(waiting.value).toBeNull();
+
+        const ui = gesture(1);
+        a.input(ui);
+
+        const next = track(a.get());
+        await flush();
+        expect(next.value).toBe(ui);
+    });
+});
+
+describe("delay inside a live say-group", () => {
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    test("an input during the delay barges the group and is carried by the barge", async () => {
+        const a = isolatedActivity();
+        const ui = gesture(1);
+
+        const barged = track(a.asSayGroup(async () => {
+            await a.delay(1000);
+        }, false));
+
+        await flush();
+        a.input(ui);
+        await flush(60);
+
+        expect(barged.value).toBe(ui);
+
+        const next = track(a.get());
+        await flush();
+        expect(next.done).toBe(false);
+    });
+
+    test("a carried interrupt barges the group once and is not replayed afterwards", async () => {
+        const a = isolatedActivity();
+        const ui = gesture(1);
+        a.setInterrupt(ui);
+
+        const barged = track(a.asSayGroup(async () => {
+            await a.delay(1000);
+        }, false));
+
+        await flush(60);
+        expect(barged.value).toBe(ui);
+
+        const next = track(a.get());
+        await flush();
+        expect(next.done).toBe(false);
+    });
+
+    test("an uneventful delay ends on the deadline and leaves the channel clean", async () => {
+        const a = isolatedActivity();
+
+        const done = track(a.asSayGroup(async () => {
+            await a.delay(1000);
+        }, false));
+
+        await flush();
+        vi.advanceTimersByTime(1000);
+        await flush();
+
+        expect(done.done).toBe(true);
+        expect(done.value).toBeNull();
+
+        const ui = gesture(1);
+        const next = track(a.get());
+        await flush();
+        a.input(ui);
+        await flush();
+        expect(next.value).toBe(ui);
     });
 });
 
