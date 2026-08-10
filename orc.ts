@@ -68,13 +68,15 @@ export class IntrinsicError extends Error {
     }
 }
 
-function isMissingPermission(err: IntrinsicError): null | VoxmatePermission {
-    const e = err.message;
-    const mpp = "missing-permission-";
-    if (e && typeof e == "string" && e.startsWith("permission-missing-")) {
-        return e.substr(mpp.length) as VoxmatePermission;
-    }
-    return null;
+const MISSING_PERMISSION_CODE = "missing-permission-";
+
+export function isMissingPermission(err: IntrinsicError): null | VoxmatePermission {
+    const code = err.code;
+    if (typeof code !== "string" || !code.startsWith(MISSING_PERMISSION_CODE))
+        return null;
+
+    const permission = code.slice(MISSING_PERMISSION_CODE.length);
+    return permission ? permission as VoxmatePermission : null;
 }
 
 // The engine mints a PermissionDeniedError when a voxlet reaches for a grant the user withheld.
@@ -571,11 +573,12 @@ export class Orchestrator {
             result = await this.zones.wrap({activity: activity}, () => this.startAndRunActivityToCompletion(activity));
         } catch (e) {
 
+            const permission = e instanceof IntrinsicError ? isMissingPermission(e) : null;
+
             if (e instanceof MissingVoxmatePermission) {
                 result = null;
-            } else if (e instanceof IntrinsicError && isMissingPermission(e)) {
+            } else if (permission) {
 
-                const permission = isMissingPermission(e);
                 voxmate.system.telemetry.error(`Missing permission ${permission}`);
                 await this.exec(new class extends Activity {
                     protected async run() {
