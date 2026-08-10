@@ -921,15 +921,13 @@ export abstract class Activity<T = any> {
         return this.wrapAny(Promise.race(promises));
     }
 
-    async haltIfEnded(activity: Activity | null = null) {
-        if (activity === null) {
-            const context = this.orchestrator.getContext();
-            if (this._disposed || (context && context.activity.ended))
-                this.halt();
-        } else {
-            if (activity._disposed)
-                this.halt();
-        }
+    async haltIfEnded() {
+        if (this._disposed)
+            this.halt();
+
+        const context = this.orchestrator.getContext();
+        if (context && context.activity.ended)
+            context.activity.halt();
     }
 
     protected async wrapAny<T>(promise: Promise<T>, hold: boolean = true): Promise<T> {
@@ -1057,11 +1055,14 @@ export abstract class Activity<T = any> {
         if (err == UnWrap)
             return;
 
-        if (this._outcome.kind === "cancelled") {
-            if (err instanceof ActivityHaltSentinel)
+        if (err instanceof ActivityHaltSentinel) {
+            if (err.activity === this)
                 this.end(err.value);
             return;
         }
+
+        if (this._outcome.kind === "cancelled")
+            return;
 
         this.settle({kind: "failed", error: err});
         this.dispose(undefined);
@@ -1457,18 +1458,30 @@ export abstract class Activity<T = any> {
         const ctx = this.orchestrator.getContext();
         if (this === ctx.activity)
             return {
-                promise: this.wrapAny(own),
+                promise: this.haltOwnerWhenLaneCloses(this, this.wrapAny(own)),
                 release: () => this._inputs.release(own),
             };
 
         const other = ctx.activity._inputs.next();
         return {
-            promise: this.race(this.wrapAny(own, false), this.wrapAny(other, false)),
+            promise: this.race(
+                this.haltOwnerWhenLaneCloses(this, this.wrapAny(own, false)),
+                this.haltOwnerWhenLaneCloses(ctx.activity, this.wrapAny(other, false))),
             release: () => {
                 this._inputs.release(own);
                 ctx.activity._inputs.release(other);
             },
         };
+    }
+
+    private async haltOwnerWhenLaneCloses(owner: Activity, lane: Promise<UserInput>): Promise<UserInput> {
+        try {
+            return await lane;
+        } catch (e) {
+            if (e === HALT_SENTINEL)
+                owner.halt();
+            throw e;
+        }
     }
 
     async getWithTimeout(timeout: number): Promise<UserInput | null> {
@@ -1483,14 +1496,6 @@ export abstract class Activity<T = any> {
             if (!ui)
                 return null;
             return this.routeInterrupt(ui);
-        } catch (e) {
-            if (this.isFlowControl(e))
-                throw e;
-
-            if (e === HALT_SENTINEL)
-                this.halt();
-
-            else throw e;
         } finally {
             armed.release();
         }
@@ -1505,14 +1510,6 @@ export abstract class Activity<T = any> {
         const armed = this.armInput();
         try {
             return this.routeInterrupt(await armed.promise)!;
-        } catch (e) {
-            if (this.isFlowControl(e))
-                throw e;
-
-            if (e === HALT_SENTINEL)
-                this.halt();
-
-            else throw e;
         } finally {
             armed.release();
         }

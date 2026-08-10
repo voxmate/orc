@@ -34,16 +34,15 @@ const hoisted = vi.hoisted(() => {
 import {Activity, CascadeEnd, IntrinsicError, isMissingPermission, Orchestrator, ThunkActivity} from "./orc";
 
 class DetachedActivity extends ThunkActivity {
+
+    constructor(private readonly contextActivity: Activity | null = null) {
+        super(async () => undefined);
+    }
+
     private readonly stubOrchestrator = {
-        getContext() {
-            return null;
-        },
-        wrap(_context: any, fn: () => Promise<any>) {
-            return fn();
-        },
-        isAttached() {
-            return false;
-        }
+        getContext: () => ({activity: this.contextActivity ?? this}),
+        wrap: (_context: any, fn: () => Promise<any>) => fn(),
+        isAttached: () => false
     };
 
     override get orchestrator(): Orchestrator {
@@ -51,8 +50,21 @@ class DetachedActivity extends ThunkActivity {
     }
 }
 
-function isolatedActivity(): DetachedActivity {
-    return new DetachedActivity(async () => undefined);
+function isolatedActivity(contextActivity: Activity | null = null): DetachedActivity {
+    return new DetachedActivity(contextActivity);
+}
+
+function haltSentinelOf(activity: Activity, value?: any): any {
+    try {
+        activity.halt(value);
+    } catch (e) {
+        return e;
+    }
+    return null;
+}
+
+function tick(): Promise<void> {
+    return new Promise(resolve => setTimeout(resolve, 0));
 }
 
 function linkOf(activity: Activity, stack: Activity[] = []) {
@@ -80,6 +92,59 @@ describe("isMissingPermission", () => {
         expect(isMissingPermission(new IntrinsicError("system error"))).toBeNull();
         expect(isMissingPermission(new IntrinsicError(""))).toBeNull();
         expect(isMissingPermission(new IntrinsicError("permission-missing-location"))).toBeNull();
+    });
+});
+
+describe("halt targeting", () => {
+
+    test("a closing context lane unwinds with the dead activity's halt, leaving the listener running", async () => {
+        const context = isolatedActivity();
+        const listener = isolatedActivity(context);
+
+        const waiting = listener.get().then(() => null, (e: any) => e);
+        await tick();
+
+        context.end(undefined);
+        const thrown = await waiting;
+
+        expect(listener.isFlowControl(thrown)).toBe(true);
+        expect(thrown.activity).toBe(context);
+        expect(listener.outcome).toEqual({kind: "running"});
+        expect(listener.isActive).toBe(true);
+    });
+
+    test("its own closing lane still halts the listener", async () => {
+        const context = isolatedActivity();
+        const listener = isolatedActivity(context);
+
+        const waiting = listener.get().then(() => null, (e: any) => e);
+        await tick();
+
+        listener.end(undefined);
+        const thrown = await waiting;
+
+        expect(thrown.activity).toBe(listener);
+    });
+
+    test("haltIfEnded unwinds with the dead context activity's halt, not the live listener's", async () => {
+        const context = isolatedActivity();
+        const listener = isolatedActivity(context);
+
+        context.end(undefined);
+        const thrown = await listener.haltIfEnded().then(() => null, (e: any) => e);
+
+        expect(thrown.activity).toBe(context);
+        expect(listener.outcome).toEqual({kind: "running"});
+    });
+
+    test("a foreign halt sentinel unwinding through an activity does not fail it", () => {
+        const stranger = isolatedActivity();
+        const activity = isolatedActivity();
+
+        activity.endWithError(haltSentinelOf(stranger));
+
+        expect(activity.outcome).toEqual({kind: "running"});
+        expect(activity.isActive).toBe(true);
     });
 });
 
