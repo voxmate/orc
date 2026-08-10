@@ -605,13 +605,7 @@ export class Orchestrator {
             }
         }
 
-        if (error != null)
-            activity.endWithError(error);
-
-        if (isAncestorUnwind(error, activity))
-            activity.cancel("cascade");
-
-        activity.end(result);
+        activity.concludeWith(error, result);
 
         const outcome = activity.outcome;
         if (outcome.kind === "failed")
@@ -800,13 +794,41 @@ function isAncestorUnwind(error: any, activity: Activity): boolean {
 
 export type CancelCause = "halt" | "navigation" | "cascade";
 
-export type Outcome<T> =
-    | { readonly kind: "running" }
+export type SettledOutcome<T> =
     | { readonly kind: "returned", readonly value: T | undefined }
     | { readonly kind: "cancelled", readonly by: CancelCause, readonly value?: any }
     | { readonly kind: "failed", readonly error: any };
 
+export type Outcome<T> = { readonly kind: "running" } | SettledOutcome<T>;
+
 const RUNNING: Outcome<any> = {kind: "running"};
+
+function unwindsItsOwnStack<T>(outcome: SettledOutcome<T>): boolean {
+    return outcome.kind === "cancelled" && outcome.by === "halt";
+}
+
+function settledValueOf<T>(outcome: SettledOutcome<T>): T | undefined {
+    return outcome.kind === "failed" ? undefined : outcome.value;
+}
+
+function outcomeOfThrow<T>(err: any, activity: Activity): SettledOutcome<T> | null {
+
+    if (err == null || err === UnWrap)
+        return null;
+
+    if (err instanceof ActivityHaltSentinel)
+        return err.activity === activity ? {kind: "cancelled", by: "halt", value: err.value} : null;
+
+    return {kind: "failed", error: err};
+}
+
+function outcomeAtBoundary<T>(err: any, activity: Activity, result: T | undefined): SettledOutcome<T> {
+
+    if (isAncestorUnwind(err, activity))
+        return {kind: "cancelled", by: "cascade"};
+
+    return outcomeOfThrow<T>(err, activity) ?? {kind: "returned", value: result};
+}
 
 export class CooldownCounter {
 
@@ -854,7 +876,6 @@ export abstract class Activity<T = any> {
     private readonly _ends: DeregisterFunction[] = [];
 
     private _outcome: Outcome<T> = RUNNING;
-    private _disposed = false;
     private readonly _endPromise = new ControllablePromise<any>();
 
     private readonly _inputs = new InputChannel();
@@ -931,7 +952,7 @@ export abstract class Activity<T = any> {
         this._ends.push(fnw);
 
         return () => {
-            if (!this._disposed)
+            if (this.isActive)
                 removeArrayElement(this._ends, fnw);
         };
     }
@@ -1020,9 +1041,6 @@ export abstract class Activity<T = any> {
     }
 
     private endAllActivitiesAbove() {
-        /*
-            Something is wrong with this function. It causes exceptions if not called from end. Review
-         */
         if (this.orchestrator.isAttached(this)) {
             const above = this.orchestrator.getActivitiesAbove(this);
             for (let activity of above)
@@ -1030,21 +1048,20 @@ export abstract class Activity<T = any> {
         }
     }
 
-    private settle(outcome: Outcome<T>) {
-        if (this._outcome.kind === "running")
-            this._outcome = outcome;
-    }
+    private settle(outcome: SettledOutcome<T>) {
 
-    private dispose(value: T | undefined) {
-
-        if (this._disposed)
+        if (this._outcome.kind !== "running") {
+            if (unwindsItsOwnStack(this._outcome))
+                this.endAllActivitiesAbove();
             return;
+        }
 
-        this._disposed = true;
+        this._outcome = outcome;
         this._inputs.dispose();
 
         try {
-            this.endAllActivitiesAbove();
+            if (!unwindsItsOwnStack(outcome))
+                this.endAllActivitiesAbove();
 
             for (const promise of this._promises) {
                 promise.cancel();
@@ -1055,36 +1072,26 @@ export abstract class Activity<T = any> {
                 deregister();
 
         } finally {
-            this._endPromise.resolve(value);
+            this._endPromise.resolve(settledValueOf(outcome));
         }
     }
 
     end(value: T | undefined = undefined) {
         this.settle({kind: "returned", value});
-        this.dispose(value);
     }
 
     cancel(by: CancelCause = "navigation") {
         this.settle({kind: "cancelled", by});
-        this.dispose(undefined);
     }
 
     endWithError(err: any) {
+        const outcome = outcomeOfThrow<T>(err, this);
+        if (outcome)
+            this.settle(outcome);
+    }
 
-        if (err == UnWrap)
-            return;
-
-        if (err instanceof ActivityHaltSentinel) {
-            if (err.activity === this)
-                this.end(err.value);
-            return;
-        }
-
-        if (this._outcome.kind === "cancelled")
-            return;
-
-        this.settle({kind: "failed", error: err});
-        this.dispose(undefined);
+    concludeWith(err: any, result: T | undefined) {
+        this.settle(outcomeAtBoundary<T>(err, this, result));
     }
 
     getInterrupt(): UserInput | null {

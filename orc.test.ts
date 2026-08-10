@@ -117,6 +117,15 @@ describe("halt sealing", () => {
         expect(activity.outcome).toEqual({kind: "cancelled", by: "halt", value: undefined});
     });
 
+    test("closes the input channel in the same step that seals the outcome", () => {
+        const activity = isolatedActivity();
+
+        haltSentinelOf(activity);
+
+        expect(activity.ended).toBe(true);
+        expect(activity.input({kind: "gesture", origin: Date.now()} as any)).toBe(false);
+    });
+
     test("unwraps a promise that lands while the halt is still unwinding", async () => {
         const activity = isolatedActivity();
         const pending = pendingVoxmatePromise<string>();
@@ -326,6 +335,126 @@ describe("cascade teardown", () => {
 
         return AttachedActivity;
     }
+
+    test("a parent halted by its child does not run past the exec that halted it", async () => {
+        const orc = new Orchestrator();
+        (orc as any).zones.start();
+
+        const Attached = attachedActivityClass(orc);
+        const trace: string[] = [];
+
+        class Child extends Attached {
+            constructor(private readonly parent: Activity) {
+                super({isSubordinate: true, freezeQuietly: true});
+            }
+
+            protected async run(): Promise<void> {
+                this.parent.halt();
+            }
+        }
+
+        class Parent extends Attached {
+            constructor() {
+                super({isSubordinate: true, freezeQuietly: true});
+            }
+
+            protected async run(): Promise<void> {
+                await this.exec(new Child(this));
+                trace.push("ran past exec");
+            }
+        }
+
+        try {
+            await orc.exec(new Parent(), true);
+            await tick();
+            await tick();
+        } finally {
+            (orc as any).zones.stop();
+        }
+
+        expect(trace).toEqual([]);
+    });
+
+    test("a halt from a grandchild unwinds every stack above it and delivers its value", async () => {
+        const orc = new Orchestrator();
+        (orc as any).zones.start();
+
+        const Attached = attachedActivityClass(orc);
+        const trace: string[] = [];
+        let mid: Activity | null = null;
+        let leaf: Activity | null = null;
+
+        class Leaf extends Attached {
+            constructor(private readonly root: Activity) {
+                super({isSubordinate: true, freezeQuietly: true});
+            }
+
+            protected async run(): Promise<void> {
+                this.root.halt("halted");
+            }
+        }
+
+        class Mid extends Attached {
+            constructor(private readonly root: Activity) {
+                super({isSubordinate: true, freezeQuietly: true});
+            }
+
+            protected async run(): Promise<void> {
+                leaf = new Leaf(this.root);
+                await this.exec(leaf);
+                trace.push("mid ran past exec");
+            }
+        }
+
+        class Root extends Attached {
+            constructor() {
+                super({isSubordinate: true, freezeQuietly: true});
+            }
+
+            protected async run(): Promise<void> {
+                mid = new Mid(this);
+                await this.exec(mid);
+                trace.push("root ran past exec");
+            }
+        }
+
+        const root = new Root();
+        let returned: any;
+
+        try {
+            returned = await orc.exec(root, true);
+            await tick();
+            await tick();
+        } finally {
+            (orc as any).zones.stop();
+        }
+
+        expect(trace).toEqual([]);
+        expect(returned).toEqual("halted");
+        expect(root.outcome).toEqual({kind: "cancelled", by: "halt", value: "halted"});
+        expect(mid!.outcome).toEqual({kind: "cancelled", by: "cascade"});
+        expect(leaf!.outcome).toEqual({kind: "cancelled", by: "cascade"});
+    });
+
+    test("a halt whose sentinel comes home off-stack still tears down the activities above", () => {
+        const orc = new Orchestrator();
+        const Attached = attachedActivityClass(orc);
+
+        class Node extends Attached {
+            protected async run(): Promise<void> {
+            }
+        }
+
+        const root = new Node();
+        const child = new Node();
+        (orc as any).chain = linkOf(root, [child]);
+
+        const sentinel = haltSentinelOf(root, "v");
+        root.endWithError(sentinel);
+
+        expect(root.outcome).toEqual({kind: "cancelled", by: "halt", value: "v"});
+        expect(child.outcome).toEqual({kind: "cancelled", by: "cascade"});
+    });
 
     test("a child torn down by its parent's halt is cancelled, not returned", async () => {
         const orc = new Orchestrator();
