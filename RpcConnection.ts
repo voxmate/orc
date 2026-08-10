@@ -137,7 +137,7 @@ class RpcConnection implements RpcClient, ISocketPacketHandler {
     }
 
     private raiseFault(kind: "error" | "closed", detail: string) {
-        if (this._fault.completed)
+        if (this._fault.settled)
             return;
         this._fault.resolve({kind: kind, detail: detail});
     }

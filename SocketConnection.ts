@@ -95,13 +95,13 @@ export class SocketConnection {
 
     private async guard() {
         // Will throw, if error is set
-        if (this._criticalError.completed)
+        if (this._criticalError.settled)
             await this._criticalError;
     }
 
     get isSocketActive(): boolean {
 
-        if (this._criticalError.completed)
+        if (this._criticalError.settled)
             return false;
 
         if (this._clientInitiatedClose)
@@ -111,7 +111,7 @@ export class SocketConnection {
     }
 
     get isOpen(): boolean {
-        if (this._criticalError.completed)
+        if (this._criticalError.settled)
             return false;
         return this._state === SocketState.Open;
     }
