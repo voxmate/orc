@@ -218,6 +218,8 @@ export class Rolodex {
 
         const entries = this._ring.inRingOrder();
         const activityList = entries.map(entry => entry.declaration);
+        const entryOf = new Map<IActivityDeclaration, RolodexEntryBuilder>(
+            entries.map(entry => [entry.declaration, entry] as [IActivityDeclaration, RolodexEntryBuilder]));
 
         const visitHandler = async function (_item: any, idx: number): Promise<UserInput | null> {
             return that.activity.asSayGroup(async () => {
@@ -230,7 +232,8 @@ export class Rolodex {
         };
 
         async function isItemHidden(declaration: IActivityDeclaration) {
-            return entries[activityList.indexOf(declaration)].isHidden(that.activity);
+            const entry = entryOf.get(declaration);
+            return entry ? entry.isHidden(that.activity) : false;
         }
 
         const fullOptions: IPickVisitOptions<IActivityDeclaration> = {

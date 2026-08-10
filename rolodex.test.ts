@@ -353,3 +353,31 @@ describe("Rolodex built picker", () => {
         expect(thrown.id).toBe(outer.id);
     });
 });
+
+describe("Rolodex visibility", () => {
+
+    test("reads the condition of the entry the declaration belongs to", async () => {
+        const {dex, steps, declarations} = makeRolodex(["a", "b", "c"]);
+        steps["b"].showWhen(async () => false);
+        const {config} = build(dex);
+        expect(await config.isItemHidden!(declarations["a"])).toBe(false);
+        expect(await config.isItemHidden!(declarations["b"])).toBe(true);
+    });
+
+    test("keeps reading the right entry after the ring rotates", async () => {
+        const {dex, steps, declarations} = makeRolodex(["a", "b", "c"]);
+        steps["c"].showWhen(async () => false);
+        dex.rotateIntoFocus(steps["b"]);
+        const {config} = build(dex);
+        expect(await config.isItemHidden!(declarations["b"])).toBe(false);
+        expect(await config.isItemHidden!(declarations["c"])).toBe(true);
+    });
+
+    test("treats a declaration that is not in the ring as visible instead of crashing", async () => {
+        const {dex} = makeRolodex(["a", "b"]);
+        const {config} = build(dex);
+        const stranger: IActivityDeclaration = {run: () => null as any};
+        expect(await config.isItemHidden!(stranger)).toBe(false);
+        expect(await config.isItemHidden!(undefined as any)).toBe(false);
+    });
+});
