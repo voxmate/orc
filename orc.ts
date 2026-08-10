@@ -796,7 +796,7 @@ export type CancelCause = "halt" | "navigation";
 export type Outcome<T> =
     | { readonly kind: "running" }
     | { readonly kind: "returned", readonly value: T | undefined }
-    | { readonly kind: "cancelled", readonly by: CancelCause }
+    | { readonly kind: "cancelled", readonly by: CancelCause, readonly value?: any }
     | { readonly kind: "failed", readonly error: any };
 
 const RUNNING: Outcome<any> = {kind: "running"};
@@ -922,7 +922,7 @@ export abstract class Activity<T = any> {
     }
 
     async haltIfEnded() {
-        if (this._disposed)
+        if (this.ended)
             this.halt();
 
         const context = this.orchestrator.getContext();
@@ -1094,11 +1094,11 @@ export abstract class Activity<T = any> {
     }
 
     get ended(): boolean {
-        return this._disposed;
+        return this._outcome.kind !== "running";
     }
 
     get isActive(): boolean {
-        return !this._disposed;
+        return this._outcome.kind === "running";
     }
 
     get error() {
@@ -1124,7 +1124,7 @@ export abstract class Activity<T = any> {
 
     private makeActivityScopedTimer(timerFunction: any, fn: AnyFunction, timeout: number, context: Context | null = null): DeregisterFunction {
 
-        if (this._disposed)
+        if (this.ended)
             return NOOP;
 
         let repeated = timerFunction === setInterval;
@@ -1278,7 +1278,7 @@ export abstract class Activity<T = any> {
         if (isTokenStream(text))
             return this.sayStream(text, options);
 
-        if (this._disposed)
+        if (this.ended)
             return null;
 
         let speech: IAudioResult | null = null;
@@ -1328,7 +1328,7 @@ export abstract class Activity<T = any> {
     // tears the group down the same way, and the ended-guard stops pulling tokens promptly.
     private async sayStream(tokens: TokenStream, options?: IExtendedSpeechOptions): Promise<UserInput | null> {
 
-        if (this._disposed)
+        if (this.ended)
             return null;
 
         const {stream: _stream, forwardInterrupt, ...clauseOptions} = options ?? {};
@@ -1337,7 +1337,7 @@ export abstract class Activity<T = any> {
         const ui = await this.asSayGroup(async () => {
             let buffer = "";
             try {
-                while (!this._disposed) {
+                while (this.isActive) {
                     const {value, done} = await iterator.next();
                     if (done)
                         break;
@@ -1545,14 +1545,14 @@ export abstract class Activity<T = any> {
     }
 
     haptic(signal: HapticSignal) {
-        if (this._disposed)
+        if (this.ended)
             return;
 
         return voxmate.audio.haptic(signal);
     }
 
     sound(sound: Sound) {
-        if (this._disposed)
+        if (this.ended)
             return;
         return voxmate.audio.sound(sound);
     }
@@ -1836,8 +1836,9 @@ export abstract class Activity<T = any> {
     }
 
     halt(value: any = undefined): never {
-        this.settle({kind: "cancelled", by: "halt"});
-        throw new ActivityHaltSentinel(this, value);
+        this.settle({kind: "cancelled", by: "halt", value: value});
+        const outcome = this._outcome;
+        throw new ActivityHaltSentinel(this, outcome.kind === "cancelled" ? outcome.value : value);
     }
 
     async repeatAtMost(key: string, action: () => Promise<void>, times: number = 3) {

@@ -31,6 +31,7 @@ const hoisted = vi.hoisted(() => {
     return {grounded};
 });
 
+import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {Activity, CascadeEnd, IntrinsicError, isMissingPermission, Orchestrator, ThunkActivity} from "./orc";
 
 class DetachedActivity extends ThunkActivity {
@@ -63,6 +64,11 @@ function haltSentinelOf(activity: Activity, value?: any): any {
     return null;
 }
 
+function pendingVoxmatePromise<T>() {
+    const promise = new ControllablePromise<T>();
+    return Object.assign(promise, {cancel: () => undefined});
+}
+
 function tick(): Promise<void> {
     return new Promise(resolve => setTimeout(resolve, 0));
 }
@@ -92,6 +98,45 @@ describe("isMissingPermission", () => {
         expect(isMissingPermission(new IntrinsicError("system error"))).toBeNull();
         expect(isMissingPermission(new IntrinsicError(""))).toBeNull();
         expect(isMissingPermission(new IntrinsicError("permission-missing-location"))).toBeNull();
+    });
+});
+
+describe("halt sealing", () => {
+
+    test("seals the activity the moment it halts, not when the sentinel finishes unwinding", () => {
+        const activity = isolatedActivity();
+
+        haltSentinelOf(activity);
+
+        expect(activity.isActive).toBe(false);
+        expect(activity.ended).toBe(true);
+        expect(activity.outcome).toEqual({kind: "cancelled", by: "halt", value: undefined});
+    });
+
+    test("unwraps a promise that lands while the halt is still unwinding", async () => {
+        const activity = isolatedActivity();
+        const pending = pendingVoxmatePromise<string>();
+
+        const wrapped = activity.wrap(pending);
+        await tick();
+
+        haltSentinelOf(activity);
+        pending.resolve("late");
+
+        const settled = await wrapped.then(
+            () => "resolved into the sealed activity",
+            e => activity.isFlowControl(e) ? "unwrapped" : "other");
+
+        expect(settled).toBe("unwrapped");
+    });
+
+    test("keeps carrying the halt value when the unwind halts again", () => {
+        const activity = isolatedActivity();
+
+        haltSentinelOf(activity, "halted");
+        const again = haltSentinelOf(activity);
+
+        expect(again.value).toBe("halted");
     });
 });
 
