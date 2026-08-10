@@ -1,7 +1,9 @@
-import {Actor, Gesture, HapticSignal, IPrompt, ISpeechOptions, UserInput, Sound} from "@voxmate/voxmate";
+import {Actor, Gesture, GestureUserInput, HapticSignal, IPrompt, ISpeechOptions, UserInput, Sound} from "@voxmate/voxmate";
 import {Activity, IActivityConstructor, ISayItem, ItemName, Sayable, ThunkActivity} from "./orc";
 
-type Picked<T> = (item: T) => Promise<any>
+type Picked<T> = (item: T, by: UserInput | null) => Promise<any>
+
+export type PickedItem<T> = { item: T, by: UserInput };
 
 export type ILocalVisitor<T> = (item: T) => Promise<void>;
 
@@ -88,9 +90,69 @@ export class PickerRejectedInput {
     }
 }
 
-export class PickOneActivity<T> extends Activity<T> {
+type PickerStance = {
+    largeStep: number;
+    selects: boolean;
+};
 
-    protected lastPickUI: UserInput | null = null;
+type PickerStep =
+    | { kind: "step", by: number }
+    | { kind: "reannounce" }
+    | { kind: "select", by: UserInput }
+    | { kind: "ignore" };
+
+function classifyPickerInput(ui: UserInput | null, stance: PickerStance): PickerStep {
+
+    if (!ui || ui.kind != "gesture")
+        return {kind: "ignore"};
+
+    switch (ui.gesture) {
+
+        case Gesture.Down:
+            return {kind: "step", by: 1};
+
+        case Gesture.Up:
+            return {kind: "step", by: -1};
+
+        case Gesture.DoubleDown:
+            return {kind: "step", by: stance.largeStep};
+
+        case Gesture.DoubleUp:
+            return {kind: "step", by: -stance.largeStep};
+
+        case Gesture.Poke:
+            return {kind: "reannounce"};
+
+        case Gesture.Right:
+        case Gesture.DoubleRight:
+        case Gesture.DoubleTap:
+            return stance.selects ? {kind: "select", by: ui} : {kind: "ignore"};
+
+        default:
+            console.log("Invalid Picker Input", JSON.stringify(ui));
+            return {kind: "ignore"};
+    }
+}
+
+function wrapIndex(index: number, length: number): number {
+
+    if (length <= 0 || !Number.isFinite(index))
+        return 0;
+
+    const wrapped = Math.trunc(index) % length;
+    return wrapped < 0 ? wrapped + length : wrapped;
+}
+
+function isGesture(ui: UserInput | null): ui is GestureUserInput {
+    return !!ui && ui.kind == "gesture";
+}
+
+function locateItem<T>(items: T[], item: T, fallback: number): number {
+    const found = items.indexOf(item);
+    return found < 0 ? wrapIndex(fallback, items.length) : found;
+}
+
+export class PickOneActivity<T> extends Activity<T> {
 
     constructor(protected readonly config: IPickerConfig<T>,
                 protected readonly items: T[]) {
@@ -165,7 +227,7 @@ export class PickOneActivity<T> extends Activity<T> {
         return this.asSayGroup(itemNamePrompt);
     }
 
-    private checkRejectedUserInput(ui: UserInput | null, config: IPickerConfig<any>) {
+    private forwardRejectedInput(ui: UserInput | null, config: IPickerConfig<any>) {
 
         if (!ui || ui.kind == "gesture")
             return;
@@ -177,11 +239,14 @@ export class PickOneActivity<T> extends Activity<T> {
             config.upstreamRejectedInput.input(ui);
     }
 
-    protected async pick<T>(items: T[], config: IPickerConfig<T>, picked: Picked<T> | null = null): Promise<T | null | undefined> {
+    protected async pick<T>(items: T[], config: IPickerConfig<T>, picked: Picked<T> | null = null): Promise<PickedItem<T> | undefined> {
 
         const that = this;
 
-        let idx = config.startingPosition || 0;
+        if (items.length === 0)
+            return undefined;
+
+        let idx = wrapIndex(config.startingPosition || 0, items.length);
 
         let isItemHidden = config.isItemHidden || async function () {
             return false;
@@ -190,8 +255,13 @@ export class PickOneActivity<T> extends Activity<T> {
         const autoSkipInitial = config.autoskip || false;
         let autoSkip = autoSkipInitial;
 
-        function getItem(idx: number): T {
-            return that.unwrapItem(items[idx]);
+        const stance: PickerStance = {
+            largeStep: config.largeJumpStepSize ?? Math.min(15, Math.max(2, Math.floor(0.2 * items.length))),
+            selects: picked == null || !!config.breakRight
+        };
+
+        function getItem(index: number): T {
+            return that.unwrapItem(items[wrapIndex(index, items.length)]);
         }
 
         async function move(step: number): Promise<boolean> {
@@ -200,8 +270,7 @@ export class PickOneActivity<T> extends Activity<T> {
 
             do {
 
-                idx = (idx + step) % items.length;
-                while (idx < 0) idx += items.length;
+                idx = wrapIndex(idx + step, items.length);
 
                 // All items are hidden
                 if (moveCount++ >= items.length)
@@ -238,108 +307,73 @@ export class PickOneActivity<T> extends Activity<T> {
                 await that.haptic(HapticSignal.Tick);
         }
 
+        async function autoskipForward(): Promise<boolean> {
+
+            if (idx === items.length - 1)
+                that.sound(Sound.EndContent);
+
+            if (!await move(1))
+                return false;
+
+            if (idx == 0) {
+                if (!await move(-1))
+                    return false;
+                autoSkip = false;
+            }
+
+            return await next();
+        }
+
         if (!await next())
             return undefined;
 
         while (this.isActive) {
 
             if (picked)
-                await picked(items[idx]); //SIC, should forward ActivityDeclarae without destructure
+                await picked(items[idx], null); //SIC, should forward ActivityDeclarae without destructure
 
             let ui = await this.makePrompt(getItem(idx), idx, config);
 
-            this.checkRejectedUserInput(ui, config);
+            if (autoSkip && !isGesture(ui) && !await autoskipForward())
+                return undefined;
 
-            if (ui && ui.kind == "gesture") {
-                autoSkip = autoSkipInitial && ui.gesture == Gesture.Down;
-            } else if (autoSkip) {
-
-                if (idx === items.length - 1)
-                    this.sound(Sound.EndContent);
-
-                if (!await move(1))
-                    return undefined;
-
-                if (idx == 0) {
-                    if (!await move(-1))
-                        return undefined;
-                    autoSkip = false;
-                }
-
-                if (!await next())
-                    return undefined;
-
-            }
-
-            if (!ui && !autoSkip) {
+            if (!ui && !autoSkip)
                 ui = await this.get();
-                this.checkRejectedUserInput(ui, config);
+
+            this.forwardRejectedInput(ui, config);
+
+            if (isGesture(ui))
+                autoSkip = autoSkipInitial && ui.gesture == Gesture.Down;
+
+            const step = classifyPickerInput(ui, stance);
+
+            switch (step.kind) {
+
+                case "step":
+                    await haptic();
+                    if (!await move(step.by))
+                        return undefined;
+                    break;
+
+                case "reannounce":
+                    if (!await move(0))
+                        return undefined;
+                    break;
+
+                case "select":
+                    return {item: items[idx], by: step.by};
+
+                case "ignore":
+                    break;
             }
-
-            if (ui && ui.kind == "gesture") {
-                if (autoSkipInitial && ui.gesture == Gesture.Down) {
-                    autoSkip = true;
-                }
-
-                const largeStep = config.largeJumpStepSize ?? Math.min(15, Math.max(2, Math.floor(0.2 * items.length)));
-
-                switch (ui.gesture) {
-
-                    case Gesture.Down:
-                        await haptic();
-
-                        if (!await move(1))
-                            return undefined;
-
-                        break;
-
-                    case Gesture.DoubleUp:
-                        await haptic();
-                        if (!await move(-largeStep)) {
-                            return undefined;
-                        }
-                        break;
-
-
-                    case Gesture.DoubleDown:
-                        await haptic();
-                        if (!await move(largeStep)) {
-                            return undefined;
-                        }
-                        break;
-
-                    case Gesture.Up:
-                        await haptic();
-                        if (!await move(-1))
-                            return undefined;
-                        break;
-
-                    case Gesture.Right:
-                    case Gesture.DoubleRight:
-                    case Gesture.DoubleTap:
-                        if (picked == null || config.breakRight) {
-                            this.lastPickUI = ui;
-                            return items[idx];
-                        } else break;
-
-                    case Gesture.Poke:
-                        if (!await move(0))
-                            return undefined;
-                        continue;
-
-                    default:
-                        this.checkRejectedUserInput(ui, config);
-                        console.log("Invalid Picker Input", JSON.stringify(ui));
-                }
-            }
-
-            this.checkRejectedUserInput(ui, config);
-
         }
+
+        return undefined;
     }
 
     protected async run(): Promise<T | null | undefined> {
-        return await this.pick(this.items, this.config);
+        const picked = await this.pick(this.items, this.config);
+        return picked?.item;
     }
 }
 
@@ -356,19 +390,19 @@ export class PickerGotoIndex {
 
 export class PickVisitActivity extends PickOneActivity<IActivityDeclaration> {
 
-    private broken: boolean = false;
-    private breakValue: any;
+    private static anonymousBreakKeys = 0;
+
+    protected readonly breakKey: number = this.config.breakKey ?? --PickVisitActivity.anonymousBreakKeys;
 
     constructor(items: IActivityDeclaration[], private readonly options: IPickVisitOptions<IActivityDeclaration> = {}) {
         super(constructOptions(options), items);
     }
 
-    breakLoop(value?: any) {
-        this.broken = true;
-        this.breakValue = value;
+    breakLoop(value?: any): never {
+        throw new PickerBreakLoopToken(this.breakKey, value);
     }
 
-    protected async pickloop<T>(items: T[], config: IPickerConfig<T>, picked: Picked<T>, implicit: boolean = false) {
+    protected async pickloop<T>(items: T[], config: IPickerConfig<T>, visit: Picked<T>, implicit: boolean = false) {
 
         let backOne = false;
 
@@ -380,65 +414,49 @@ export class PickVisitActivity extends PickOneActivity<IActivityDeclaration> {
             }
         }
 
-        let idx = config.startingPosition || 0;
+        let idx = wrapIndex(config.startingPosition || 0, items.length);
         if (items.length > 0 && backOne) {
             idx = items.length - 1;
         }
 
-        while (!this.ended && !this.broken) {
+        while (!this.ended) {
             try {
 
                 config.startingPosition = idx;
 
-                if (implicit) {
-                    const item = await this.pick(items, config, picked);
-                    if (item == null || config.breakRight) {
-                        return item;
-                    }
+                const picked = await this.pick(items, config, implicit ? visit : null);
 
-                    idx = items.indexOf(item);
-                    if (config.notifyMove)
-                        config.notifyMove(idx);
-                } else {
+                if (implicit)
+                    return picked?.item;
 
-                    const item = await this.pick(items, config);
-                    if (item == null)
-                        return null;
+                if (picked === undefined)
+                    return null;
 
-                    idx = items.indexOf(item);
-                    if (config.notifyMove)
-                        config.notifyMove(idx);
+                idx = locateItem(items, picked.item, idx);
+                if (config.notifyMove)
+                    config.notifyMove(idx);
 
-                    const result = await picked(item);
-                    if (result !== undefined)
-                        return result;
-                }
+                const result = await visit(picked.item, picked.by);
+                if (result !== undefined)
+                    return result;
+
             } catch (e) {
 
-                let unhandled = true;
-
-                if (e instanceof PickerGotoIndex) {
-                    if (e.breakKey === this.config.breakKey) {
-                        idx = e.index;
-                        if (config.notifyMove)
-                            config.notifyMove(idx);
-                        unhandled = false;
-                    }
+                if (e instanceof PickerGotoIndex && e.breakKey === this.breakKey) {
+                    idx = wrapIndex(e.index, items.length);
+                    if (config.notifyMove)
+                        config.notifyMove(idx);
+                    continue;
                 }
 
-                if (e instanceof PickerBreakLoopToken) {
-                    if (e.breakKey === this.config.breakKey) {
-                        this.breakLoop(e.breakValue);
-                        unhandled = false;
-                    }
-                }
+                if (e instanceof PickerBreakLoopToken && e.breakKey === this.breakKey)
+                    return e.breakValue;
 
-                if (unhandled)
-                    throw e;
+                throw e;
             }
         }
 
-        return this.breakValue;
+        return undefined;
     }
 
     protected override unwrapItem(item: IActivityDeclaration): any {
@@ -446,12 +464,11 @@ export class PickVisitActivity extends PickOneActivity<IActivityDeclaration> {
     }
 
     protected override async run() {
-        return await this.pickloop(this.items, this.config, async (item) => {
+        return await this.pickloop(this.items, this.config, async (item, by) => {
 
-            const expanded = this.lastPickUI && this.lastPickUI.kind == "gesture" && this.lastPickUI.gesture == Gesture.DoubleTap;
+            const expanded = isGesture(by) && by.gesture == Gesture.DoubleTap;
             const activate = (expanded && item.expand) ? item.expand : item.run;
 
-            this.lastPickUI = null;
             return await this.exec(activate());
         }, !!this.options.implicitVisit);
     }
