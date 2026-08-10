@@ -1891,30 +1891,22 @@ export abstract class Activity<T = any> {
                 if (!this.orchestrator)
                     return;
 
-                let result: any = null;
-                let error: any = null;
+                const isolated = this.orchestrator.wrap({activity: this}, async () => {
+                    try {
+                        await this.haltIfEnded();
+                        return fn();
+                    } finally {
+                        await this.haltIfEnded();
+                    }
+                });
 
-                try {
-                    result = await this.orchestrator.wrap({activity: this}, async () => {
-                        try {
-                            await this.haltIfEnded();
-                            return fn();
-                        } finally {
-                            await this.haltIfEnded();
-                        }
-                    });
-                } catch (e) {
+                const settle = await isolated.then(
+                    result => () => resolve(result),
+                    error => () => reject(error));
 
-                    if (e === UnWrap || e === CascadeEnd)
-                        return undefined;
+                await voxmate.task.ground(scopeId);
 
-                    error = e;
-                } finally {
-                    await voxmate.task.ground(scopeId);
-                }
-
-                if (error) reject(error);
-                else resolve(result);
+                settle();
             });
         });
     }

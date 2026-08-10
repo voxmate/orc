@@ -40,6 +40,9 @@ class DetachedActivity extends ThunkActivity {
         },
         wrap(_context: any, fn: () => Promise<any>) {
             return fn();
+        },
+        isAttached() {
+            return false;
         }
     };
 
@@ -98,16 +101,25 @@ describe("runInIsolation", () => {
         await expect(activity.runInIsolation(async () => 42)).resolves.toBe(42);
     });
 
-    test("swallows the cascade-end sentinel instead of surfacing it as an error", async () => {
+    test("rejects with the cascade-end sentinel instead of resolving the caller into undefined", async () => {
         const activity = isolatedActivity();
-        let settled: string | null = null;
 
-        activity.runInIsolation(async () => {
+        await expect(activity.runInIsolation(async () => {
             throw CascadeEnd;
-        }).then(() => settled = "resolved", () => settled = "rejected");
+        })).rejects.toBe(CascadeEnd);
 
-        await new Promise(resolve => setTimeout(resolve, 0));
-        expect(settled).toBeNull();
+        expect(hoisted.grounded).toEqual([7]);
+    });
+
+    test("rejects with flow control when the activity seals under the isolated body", async () => {
+        const activity = isolatedActivity();
+
+        const settled = await activity.runInIsolation(async () => {
+            activity.end(undefined);
+            return "late";
+        }).then(() => "resolved", e => activity.isFlowControl(e) ? "flow-control" : "other");
+
+        expect(settled).toBe("flow-control");
         expect(hoisted.grounded).toEqual([7]);
     });
 });
