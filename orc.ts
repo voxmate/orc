@@ -608,6 +608,9 @@ export class Orchestrator {
         if (error != null)
             activity.endWithError(error);
 
+        if (isAncestorUnwind(error, activity))
+            activity.cancel("cascade");
+
         activity.end(result);
 
         const outcome = activity.outcome;
@@ -617,7 +620,7 @@ export class Orchestrator {
         if (managing) {
 
             for (let activity of this.chain!.stack)
-                activity.end(undefined);
+                activity.cancel("cascade");
 
             this.chain = this.chain!.previous;
 
@@ -791,7 +794,11 @@ class ActivityHaltSentinel {
     }
 }
 
-export type CancelCause = "halt" | "navigation";
+function isAncestorUnwind(error: any, activity: Activity): boolean {
+    return error instanceof ActivityHaltSentinel && error.activity !== activity;
+}
+
+export type CancelCause = "halt" | "navigation" | "cascade";
 
 export type Outcome<T> =
     | { readonly kind: "running" }
@@ -1019,7 +1026,7 @@ export abstract class Activity<T = any> {
         if (this.orchestrator.isAttached(this)) {
             const above = this.orchestrator.getActivitiesAbove(this);
             for (let activity of above)
-                activity.end(undefined);
+                activity.cancel("cascade");
         }
     }
 

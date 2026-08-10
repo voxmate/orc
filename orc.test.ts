@@ -14,6 +14,10 @@ const hoisted = vi.hoisted(() => {
                 }
             }
         },
+        input: {
+            setVoiceInputMode() {
+            }
+        },
         task: {
             async isolate(fn: (scopeId: number) => Promise<void>) {
                 await fn(7);
@@ -308,5 +312,60 @@ describe("findLink", () => {
 
         expect(orc.getManagingActivity()).toBe(managing);
         expect(orc.getTopActivity()).toBe(top);
+    });
+});
+
+describe("cascade teardown", () => {
+
+    function attachedActivityClass(orc: Orchestrator) {
+        abstract class AttachedActivity<T = any> extends Activity<T> {
+            override get orchestrator(): Orchestrator {
+                return orc;
+            }
+        }
+
+        return AttachedActivity;
+    }
+
+    test("a child torn down by its parent's halt is cancelled, not returned", async () => {
+        const orc = new Orchestrator();
+        (orc as any).zones.start();
+
+        const Attached = attachedActivityClass(orc);
+
+        let child: Activity | null = null;
+
+        class Child extends Attached {
+            constructor(private readonly parent: Activity) {
+                super({isSubordinate: true, freezeQuietly: true});
+            }
+
+            protected async run(): Promise<void> {
+                this.parent.halt();
+            }
+        }
+
+        class Parent extends Attached {
+            constructor() {
+                super({isSubordinate: true, freezeQuietly: true});
+            }
+
+            protected async run(): Promise<void> {
+                child = new Child(this);
+                await this.exec(child);
+            }
+        }
+
+        const parent = new Parent();
+
+        try {
+            await orc.exec(parent, true);
+        } finally {
+            (orc as any).zones.stop();
+        }
+
+        expect(parent.outcome).toEqual({kind: "cancelled", by: "halt", value: undefined});
+        expect(child!.outcome).toEqual({kind: "cancelled", by: "cascade"});
+        expect(child!.isActive).toBe(false);
     });
 });

@@ -300,7 +300,8 @@ export class Rolodex {
         try {
             const returnValue = await this.activity.exec(activity) ?? options.defaultReturn;
 
-            if (activity.outcome.kind !== "cancelled")
+            const outcome = activity.outcome;
+            if (outcome.kind !== "cancelled" || outcome.by === "cascade")
                 return returnValue;
 
             this._halted = true;
