@@ -1905,10 +1905,7 @@ export abstract class Activity<T = any> {
                     });
                 } catch (e) {
 
-                    if (UnWrap)
-                        return undefined;
-
-                    if (e === CascadeEnd)
+                    if (e === UnWrap || e === CascadeEnd)
                         return undefined;
 
                     error = e;
