@@ -676,7 +676,7 @@ export class Orchestrator {
             link = link.previous;
         }
 
-        return this.chain;
+        return null;
     }
 
     getTopActivity(reference: Activity | null = null): Activity | null {
