@@ -206,7 +206,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
             const result = await this.withCancellation(interrupting, controller.done());
             if (result.cancelled) {
                 await controller.stop();
-                return this.triggeringInterruptGroup(await interrupting);
+                return this.routeInterrupt(await interrupting);
             }
             return null;
         } finally {

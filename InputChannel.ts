@@ -6,8 +6,8 @@ export const HALT_SENTINEL = Symbol("HALT");
 
 // A swipe acted on within this window is still what the user meant; replaying
 // anything older mistargets the next prompt instead. Measured against the input's
-// ingestion origin (stamped once by the engine), so buffering and requeueing never
-// extend the window — every layer shares one anchor rather than composing its own.
+// ingestion origin (stamped once by the engine), so buffering never extends the
+// window — every layer shares one anchor rather than composing its own.
 export const INPUT_REPLAY_TTL_MS = 1500;
 
 interface InputTap {
@@ -19,7 +19,9 @@ export class InputChannel {
 
     private _disposed = false;
     private inputAwaiter: ControllablePromise<UserInput> | null = null;
-    private pending: UserInput | null = null;
+    private queued: UserInput | null = null;
+    private carried: UserInput | null = null;
+
     private taps: InputTap[] = [];
     private observers: ((ui: UserInput) => void)[] = [];
 
@@ -45,13 +47,24 @@ export class InputChannel {
         if (this._disposed)
             return false;
 
-        this.pending = ui;
+        this.queued = ui;
         return true;
     }
 
-    requeue(ui: UserInput) {
-        if (!this._disposed)
-            this.pending = ui;
+    queue(ui: UserInput | null) {
+        if (ui && !this._disposed)
+            this.queued = ui;
+    }
+
+    carry(ui: UserInput | null) {
+        if (ui && !this._disposed)
+            this.carried = ui;
+    }
+
+    takeCarried(): UserInput | null {
+        const held = this.carried;
+        this.carried = null;
+        return this.takeFresh(held);
     }
 
     next(): Promise<UserInput> {
@@ -62,7 +75,9 @@ export class InputChannel {
             return promise;
         }
 
-        const replay = this.takeFreshPending();
+        const queued = this.queued;
+        this.queued = null;
+        const replay = this.takeFresh(queued);
         if (replay) {
             const promise = new ControllablePromise<UserInput>();
             promise.resolve(replay);
@@ -89,17 +104,16 @@ export class InputChannel {
         return () => removeArrayElement(this.observers, handler);
     }
 
-    private takeFreshPending(): UserInput | null {
-        const pending = this.pending;
-        this.pending = null;
-        if (pending && Date.now() - pending.origin < INPUT_REPLAY_TTL_MS)
-            return pending;
+    private takeFresh(held: UserInput | null): UserInput | null {
+        if (held && Date.now() - held.origin < INPUT_REPLAY_TTL_MS)
+            return held;
         return null;
     }
 
     dispose() {
         this._disposed = true;
-        this.pending = null;
+        this.queued = null;
+        this.carried = null;
         this.taps = [];
         this.observers = [];
         if (this.inputAwaiter)

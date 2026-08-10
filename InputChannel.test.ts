@@ -319,34 +319,34 @@ describe("dispose", () => {
     });
 });
 
-describe("requeue", () => {
+describe("queue (input nobody was listening for)", () => {
 
-    test("requeue buffers an input for the next consumer", async () => {
+    test("queue holds an input for the next consumer", async () => {
         const ch = new InputChannel();
         const ui = mk(1);
-        ch.requeue(ui);
+        ch.queue(ui);
 
         const awaiter = track(ch.next());
         await flush();
         expect(awaiter.value).toBe(ui);
     });
 
-    test("requeue on a disposed channel is a no-op", async () => {
+    test("queue on a disposed channel is a no-op", async () => {
         const ch = new InputChannel();
         ch.dispose();
-        ch.requeue(mk(1));
+        ch.queue(mk(1));
 
         const awaiter = track(ch.next());
         await flush();
         expect(awaiter.reason).toBe(HALT_SENTINEL);
     });
 
-    test("a requeued input goes stale under the same TTL", async () => {
+    test("a buffered input goes stale under the same TTL", async () => {
         vi.useFakeTimers();
         try {
             vi.setSystemTime(0);
             const ch = new InputChannel();
-            ch.requeue(mk(1));
+            ch.queue(mk(1));
 
             vi.setSystemTime(INPUT_REPLAY_TTL_MS);
             const stale = track(ch.next());
@@ -377,14 +377,14 @@ describe("single-origin freshness (windows don't compose)", () => {
         expect(stale.done).toBe(false);
     });
 
-    test("requeue does not restamp — the window keeps counting from the origin", async () => {
+    test("re-buffering does not restamp — the window keeps counting from the origin", async () => {
         vi.setSystemTime(0);
         const ch = new InputChannel();
         const ui = mk(1, "gesture", 0);
         ch.input(ui);
 
         vi.setSystemTime(1000);
-        ch.requeue(ui);
+        ch.queue(ui);
 
         vi.setSystemTime(INPUT_REPLAY_TTL_MS);
         const stale = track(ch.next());
@@ -403,18 +403,119 @@ describe("single-origin freshness (windows don't compose)", () => {
         expect(stale.done).toBe(false);
     });
 
-    test("an input still within its origin window replays after buffering and requeue", async () => {
+    test("an input still within its origin window replays after re-buffering", async () => {
         vi.setSystemTime(0);
         const ch = new InputChannel();
         const ui = mk(1, "gesture", 0);
         ch.input(ui);
 
         vi.setSystemTime(500);
-        ch.requeue(ui);
+        ch.queue(ui);
 
         vi.setSystemTime(INPUT_REPLAY_TTL_MS - 1);
         const replay = track(ch.next());
         await flush();
         expect(replay.value).toBe(ui);
+    });
+});
+
+describe("carried lane (Activity.getInterrupt)", () => {
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    test("returns a carried input inside the window and consumes it", () => {
+        vi.setSystemTime(0);
+        const ch = new InputChannel();
+        const ui = mk(1, "gesture", 0);
+        ch.carry(ui);
+
+        vi.setSystemTime(INPUT_REPLAY_TTL_MS - 1);
+        expect(ch.takeCarried()).toBe(ui);
+        expect(ch.takeCarried()).toBeNull();
+    });
+
+    test("drops a carried input older than the window instead of replaying it", () => {
+        vi.setSystemTime(0);
+        const ch = new InputChannel();
+        ch.carry(mk(1, "gesture", 0));
+
+        vi.setSystemTime(INPUT_REPLAY_TTL_MS);
+        expect(ch.takeCarried()).toBeNull();
+    });
+
+    test("a stale carried input is cleared, not left for the next reader", () => {
+        vi.setSystemTime(0);
+        const ch = new InputChannel();
+        ch.carry(mk(1, "gesture", 0));
+
+        vi.setSystemTime(INPUT_REPLAY_TTL_MS + 5000);
+        expect(ch.takeCarried()).toBeNull();
+
+        vi.setSystemTime(INPUT_REPLAY_TTL_MS + 5001);
+        expect(ch.takeCarried()).toBeNull();
+    });
+
+    test("carrying a taken input forward does not restamp it", () => {
+        vi.setSystemTime(0);
+        const ch = new InputChannel();
+        ch.carry(mk(1, "gesture", 0));
+
+        vi.setSystemTime(1000);
+        ch.carry(ch.takeCarried());
+
+        vi.setSystemTime(INPUT_REPLAY_TTL_MS);
+        expect(ch.takeCarried()).toBeNull();
+    });
+
+    test("carrying null leaves whatever is already held alone", () => {
+        vi.setSystemTime(0);
+        const ch = new InputChannel();
+        const ui = mk(1, "gesture", 0);
+        ch.carry(ui);
+        ch.carry(null);
+
+        expect(ch.takeCarried()).toBe(ui);
+    });
+});
+
+describe("lane separation", () => {
+
+    test("input nobody was waiting for is not carried", () => {
+        const ch = new InputChannel();
+        ch.input(mk(1));
+
+        expect(ch.takeCarried()).toBeNull();
+    });
+
+    test("a carried input is not handed to the next awaiter", async () => {
+        const ch = new InputChannel();
+        ch.carry(mk(1));
+
+        const awaiter = track(ch.next());
+        await flush();
+        expect(awaiter.done).toBe(false);
+    });
+
+    test("both lanes can hold at once and each is delivered to its own reader", async () => {
+        const ch = new InputChannel();
+        const carried = mk(1);
+        const queued = mk(2);
+        ch.carry(carried);
+        ch.queue(queued);
+
+        expect(ch.takeCarried()).toBe(carried);
+        const awaiter = track(ch.next());
+        await flush();
+        expect(awaiter.value).toBe(queued);
+    });
+
+    test("dispose clears both lanes", () => {
+        const ch = new InputChannel();
+        ch.carry(mk(1));
+        ch.queue(mk(2));
+        ch.dispose();
+
+        expect(ch.takeCarried()).toBeNull();
     });
 });

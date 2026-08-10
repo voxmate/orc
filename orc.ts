@@ -26,7 +26,7 @@ import {removeArrayElement} from "@voxmate/voxmate/utility/array";
 import {IDict} from "@voxmate/voxmate/utility/types";
 import {zoning} from "@voxmate/voxmate/utility/zone";
 import {AsyncAction} from "./types";
-import {HALT_SENTINEL, INPUT_REPLAY_TTL_MS, InputChannel} from "./InputChannel";
+import {HALT_SENTINEL, InputChannel} from "./InputChannel";
 import {segmentClauses, STREAM_SEGMENT_MAX_CHARS} from "./sayStream";
 
 const ORC_LS_NAMESPACE = "__voxmate_orc";
@@ -131,8 +131,6 @@ function isTokenStream(text: Sayable | TokenStream): text is TokenStream {
     return typeof text === "object" && text !== null && typeof (text as any)[Symbol.asyncIterator] === "function";
 }
 
-const liveSayGroups = new Set<symbol>();
-
 export interface IActivityConstructor<T extends Activity = Activity> {
     new(...parameters: any[]): T;
 }
@@ -184,11 +182,32 @@ export class Exit {
 
 interface Context {
     activity: Activity;
-    group?: symbol;
+    turn?: SayTurn;
+}
+
+class SayTurn {
+
+    private settled = false;
+
+    get isLive(): boolean {
+        return !this.settled;
+    }
+
+    settle() {
+        this.settled = true;
+    }
+
+    interruptWith(ui: UserInput): never {
+        throw new GroupInterruptToken(this, ui);
+    }
+
+    ownsToken(e: unknown): e is GroupInterruptToken {
+        return e instanceof GroupInterruptToken && e.turn === this;
+    }
 }
 
 class GroupInterruptToken extends Error {
-    constructor(readonly group: symbol, readonly ui: UserInput) {
+    constructor(readonly turn: SayTurn, readonly ui: UserInput) {
         super("Group Interrupt Token");
     }
 }
@@ -818,9 +837,6 @@ export abstract class Activity<T = any> {
 
     private readonly _inputs = new InputChannel();
 
-    private _interrupt: UserInput | null = null;
-    private _interruptAt = 0;
-
     readonly isSubordinate: boolean;
     readonly voiceInputMode: VoiceInputMode = VoiceInputMode.NoInput;
     readonly activityOptions: IActivityOptions;
@@ -1048,14 +1064,8 @@ export abstract class Activity<T = any> {
         this.dispose(undefined);
     }
 
-    getInterrupt(consume: boolean = true): UserInput | null {
-        if (this._interrupt) {
-            const value = this._interrupt;
-            if (consume)
-                this._interrupt = null;
-            return value;
-        }
-        return null;
+    getInterrupt(): UserInput | null {
+        return this._inputs.takeCarried();
     }
 
     async execOutsideNavigationalScope<T = void>(fn: () => Promise<T>): Promise<T> {
@@ -1184,12 +1194,11 @@ export abstract class Activity<T = any> {
     // Utility Functions
 
     async delay(timeout: number): Promise<undefined> {
-        if (this.orchestrator.getContext().group) {
-            const ui = await this.getWithTimeout(timeout);
-            this.triggeringInterruptGroup(ui);
-        } else {
+        const turn = this.orchestrator.getContext().turn;
+        if (turn?.isLive)
+            this._inputs.queue(await this.getWithTimeout(timeout));
+        else
             await this.wrap(voxmate.task.delay(timeout));
-        }
 
         return undefined;
     }
@@ -1205,20 +1214,16 @@ export abstract class Activity<T = any> {
         if (ui.kind == "keyPress" && ui.char !== undefined) voxmate.input.rejectKey(ui.char, ui.keyKind, ui.shift, delay, soft);
     }
 
-    protected triggeringInterruptGroup(ui: UserInput | null): UserInput | null {
+    protected routeInterrupt(ui: UserInput | null): UserInput | null {
 
-        if (ui) {
-            const ctx = this.orchestrator.getContext();
-            if (ctx.group) {
-                if (liveSayGroups.has(ctx.group))
-                    throw new GroupInterruptToken(ctx.group, ui);
+        if (!ui)
+            return null;
 
-                console.error(`Input ${ui.kind} reached a completed say group, requeueing`);
-                this._inputs.requeue(ui);
-                return null;
-            }
-        }
-        return ui ?? null;
+        const turn = this.orchestrator.getContext().turn;
+        if (turn?.isLive)
+            turn.interruptWith(ui);
+
+        return ui;
     }
 
     protected async runIgnoringGroupInterrupts<T extends any>(fn: AsyncAction<T>): Promise<T | null> {
@@ -1237,19 +1242,19 @@ export abstract class Activity<T = any> {
 
     async asSayGroup<T>(fn: AsyncAction<void>, unwrap: boolean = true): Promise<UserInput | null> {
 
-        const group = Symbol("Group");
+        const turn = new SayTurn();
         const ctx = this.orchestrator.getContext();
 
-        liveSayGroups.add(group);
         try {
-            const ui = await this.orchestrator.wrap({activity: ctx.activity, group: group}, async () => {
+            const ui = await this.orchestrator.wrap({activity: ctx.activity, turn: turn}, async () => {
                 try {
                     await fn();
                 } catch (e) {
-                    if (e instanceof GroupInterruptToken && e.group == group) {
-                        await this.haltIfEnded();
-                        return e.ui;
-                    } else throw e;
+                    if (!turn.ownsToken(e))
+                        throw e;
+
+                    await this.haltIfEnded();
+                    return e.ui;
                 }
 
                 await this.haltIfEnded();
@@ -1257,10 +1262,10 @@ export abstract class Activity<T = any> {
             });
 
             if (unwrap)
-                return this.triggeringInterruptGroup(ui);
+                return this.routeInterrupt(ui);
             return ui;
         } finally {
-            liveSayGroups.delete(group);
+            turn.settle();
         }
     }
 
@@ -1271,9 +1276,6 @@ export abstract class Activity<T = any> {
 
         if (this._disposed)
             return null;
-
-        if (this._interrupt && Date.now() - this._interruptAt >= INPUT_REPLAY_TTL_MS)
-            this._interrupt = null;
 
         let speech: IAudioResult | null = null;
         let retry = true;
@@ -1308,7 +1310,7 @@ export abstract class Activity<T = any> {
                 return null;
             }
 
-            return this.triggeringInterruptGroup(ui);
+            return this.routeInterrupt(ui);
         }
 
         return null;
@@ -1358,7 +1360,7 @@ export abstract class Activity<T = any> {
             return null;
         }
 
-        return this.triggeringInterruptGroup(ui);
+        return this.routeInterrupt(ui);
     }
 
     async sayInfo(text: Sayable, options?: IExtendedSpeechOptions): Promise<UserInput | null> {
@@ -1470,14 +1472,14 @@ export abstract class Activity<T = any> {
 
         const interrupt = this.getInterrupt();
         if (interrupt)
-            return this.triggeringInterruptGroup(interrupt);
+            return this.routeInterrupt(interrupt);
 
         const armed = this.armInput();
         try {
             const ui = await this.withTimeout(null, timeout, armed.promise);
             if (!ui)
                 return null;
-            return this.triggeringInterruptGroup(ui);
+            return this.routeInterrupt(ui);
         } catch (e) {
             if (this.isFlowControl(e))
                 throw e;
@@ -1495,11 +1497,11 @@ export abstract class Activity<T = any> {
 
         const interrupt = this.getInterrupt();
         if (interrupt)
-            return this.triggeringInterruptGroup(interrupt)!;
+            return this.routeInterrupt(interrupt)!;
 
         const armed = this.armInput();
         try {
-            return this.triggeringInterruptGroup(await armed.promise)!;
+            return this.routeInterrupt(await armed.promise)!;
         } catch (e) {
             if (this.isFlowControl(e))
                 throw e;
@@ -1539,12 +1541,7 @@ export abstract class Activity<T = any> {
     }
 
     setInterrupt(ui: UserInput | null) {
-        this._interrupt = ui;
-        this._interruptAt = Date.now();
-    }
-
-    resetInterrupt() {
-        this.getInterrupt();
+        this._inputs.carry(ui);
     }
 
     haptic(signal: HapticSignal) {
