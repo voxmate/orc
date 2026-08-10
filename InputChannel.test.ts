@@ -307,6 +307,19 @@ describe("dispose", () => {
         expect(observed).toBe(0);
     });
 
+    test("input arriving after dispose is not claimed by the halted awaiter", async () => {
+        const ch = new InputChannel();
+        const awaiter = track(ch.next());
+
+        ch.dispose();
+        await flush();
+        expect(awaiter.reason).toBe(HALT_SENTINEL);
+
+        const ui = mk(1);
+        expect(ch.input(ui)).toBe(false);
+        expect(awaiter.value).toBeUndefined();
+    });
+
     test("dispose clears a buffered input", async () => {
         const ch = new InputChannel();
         ch.input(mk(1));

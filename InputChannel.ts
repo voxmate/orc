@@ -27,6 +27,9 @@ export class InputChannel {
 
     input(ui: UserInput): boolean {
 
+        if (this._disposed)
+            return false;
+
         for (const observer of [...this.observers])
             observer(ui);
 
@@ -43,9 +46,6 @@ export class InputChannel {
             this.inputAwaiter = null;
             return true;
         }
-
-        if (this._disposed)
-            return false;
 
         this.queued = ui;
         return true;
@@ -116,7 +116,9 @@ export class InputChannel {
         this.carried = null;
         this.taps = [];
         this.observers = [];
-        if (this.inputAwaiter)
+        if (this.inputAwaiter) {
             this.inputAwaiter.reject(HALT_SENTINEL);
+            this.inputAwaiter = null;
+        }
     }
 }
