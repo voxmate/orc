@@ -234,6 +234,52 @@ describe("runInIsolation", () => {
     });
 });
 
+describe("dual-lane armInput", () => {
+
+    function gesture(sequence: number): any {
+        return {sequence: sequence, isInterrupt: false, kind: "gesture", origin: Date.now()};
+    }
+
+    test("a subordinate get() does not swallow the queued input of the lane it loses", async () => {
+        const context = isolatedActivity();
+        const listener = isolatedActivity(context);
+
+        const forContext = gesture(1);
+        const forListener = gesture(2);
+        context.input(forContext);
+        listener.input(forListener);
+
+        const delivered = await listener.get();
+        const loser = delivered === forListener ? context : listener;
+        const stranded = delivered === forListener ? forContext : forListener;
+
+        const survivor = await Promise.race([loser.get(), tick().then(() => "lost")]);
+
+        expect(survivor).toBe(stranded);
+    });
+
+    test("a subordinate get() does not swallow a live input landing on the lane it loses", async () => {
+        const context = isolatedActivity();
+        const listener = isolatedActivity(context);
+
+        const waiting = listener.get();
+        await tick();
+
+        const forContext = gesture(1);
+        const forListener = gesture(2);
+        context.input(forContext);
+        listener.input(forListener);
+
+        const delivered = await waiting;
+        const loser = delivered === forListener ? context : listener;
+        const stranded = delivered === forListener ? forContext : forListener;
+
+        const survivor = await Promise.race([loser.get(), tick().then(() => "lost")]);
+
+        expect(survivor).toBe(stranded);
+    });
+});
+
 describe("findLink", () => {
 
     test("answers about the link that actually holds the activity", () => {

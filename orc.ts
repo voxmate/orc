@@ -825,6 +825,18 @@ export class CooldownCounter {
     }
 }
 
+function armLane(channel: InputChannel, lane: Promise<UserInput>): (taken: UserInput | null) => void {
+
+    let delivered: UserInput | null = null;
+    lane.then(ui => delivered = ui, () => undefined);
+
+    return taken => {
+        channel.release(lane);
+        if (delivered && delivered !== taken)
+            channel.restore(delivered);
+    };
+}
+
 export abstract class Activity<T = any> {
 
     private readonly _loadingPrompt: string | IPrompt;
@@ -1463,13 +1475,21 @@ export abstract class Activity<T = any> {
             };
 
         const other = ctx.activity._inputs.next();
+        const surrenderOwn = armLane(this._inputs, own);
+        const surrenderOther = armLane(ctx.activity._inputs, other);
+
+        let taken: UserInput | null = null;
         return {
             promise: this.race(
                 this.haltOwnerWhenLaneCloses(this, this.wrapAny(own, false)),
-                this.haltOwnerWhenLaneCloses(ctx.activity, this.wrapAny(other, false))),
+                this.haltOwnerWhenLaneCloses(ctx.activity, this.wrapAny(other, false)))
+                .then(ui => {
+                    taken = ui;
+                    return ui;
+                }),
             release: () => {
-                this._inputs.release(own);
-                ctx.activity._inputs.release(other);
+                surrenderOwn(taken);
+                surrenderOther(taken);
             },
         };
     }

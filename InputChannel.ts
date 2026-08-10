@@ -56,6 +56,11 @@ export class InputChannel {
             this.queued = ui;
     }
 
+    restore(ui: UserInput) {
+        if (!this._disposed && !this.queued)
+            this.queued = ui;
+    }
+
     carry(ui: UserInput | null) {
         if (ui && !this._disposed)
             this.carried = ui;
