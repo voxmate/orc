@@ -93,12 +93,6 @@ export class TaskQueue<TTask> {
     }
 }
 
-export class FHTTPError extends Error {
-    constructor(override readonly message: string) {
-        super(message);
-    }
-}
-
 type FormFieldValidationResult = { error: string } | true | false
 type FormFieldValidator = (value: string) => FormFieldValidationResult;
 
@@ -460,18 +454,6 @@ class FormActivity extends RollActivity {
 }
 
 export abstract class RichActivity<T = any> extends RollActivity<T> {
-
-    override async start(): Promise<void | T | null> {
-        try {
-            return await super.start();
-        } catch (e) {
-            if (this.isFlowControl(e))
-                throw e;
-            if (e instanceof FHTTPError) {
-                await this.sayDynamicInfo("An error has occurred while communicating with Voxmate servers");
-            } else throw e;
-        }
-    }
 
     startTaskQueue<T>(handler: TaskQueueHandler<T>): TaskQueue<T> {
         const taskQueue = new TaskQueue(this, handler);
