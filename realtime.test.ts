@@ -1,4 +1,4 @@
-import {afterEach, beforeEach, describe, expect, test, vi} from "vitest";
+import {afterAll, afterEach, beforeEach, describe, expect, test, vi} from "vitest";
 
 type SocketCallback = (info: any, evt: any) => void | Promise<void>;
 
@@ -13,6 +13,9 @@ interface OpenedSocket {
 }
 
 const hoisted = vi.hoisted(() => {
+    const globals = globalThis as Record<string, unknown>;
+    const hadVoxmate = Object.prototype.hasOwnProperty.call(globals, "voxmate");
+    const previousVoxmate = globals["voxmate"];
     let nextSocketId = 1;
     const sockets: OpenedSocket[] = [];
     const voxmate = {
@@ -71,7 +74,7 @@ const hoisted = vi.hoisted(() => {
             },
         },
     };
-    (globalThis as Record<string, unknown>)["voxmate"] = voxmate;
+    globals["voxmate"] = voxmate;
     return {
         voxmate,
         sockets,
@@ -80,13 +83,21 @@ const hoisted = vi.hoisted(() => {
             sockets.length = 0;
             voxmate.system.telemetry.error.mockClear();
         },
+        restoreGlobal: () => {
+            if (hadVoxmate)
+                globals["voxmate"] = previousVoxmate;
+            else
+                delete globals["voxmate"];
+        },
     };
 });
 
 import {SocketEventKind, SocketState} from "@voxmate/voxmate";
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {Activity, Orchestrator} from "./orc";
+import {TaskQueue} from "./RichActivity";
 import {RPCConnectionLost, RPCSocketActivity, RPCSocketOptions} from "./RPCSocketActivity";
+import {flushMicrotasks} from "./testHelpers";
 
 function attachStubOrchestrator(activity: Activity): void {
     let context: any = null;
@@ -114,11 +125,6 @@ function attachStubOrchestrator(activity: Activity): void {
         get: () => stub as unknown as Orchestrator,
         configurable: true,
     });
-}
-
-async function flushMicrotasks(n = 15): Promise<void> {
-    for (let i = 0; i < n; i++)
-        await Promise.resolve();
 }
 
 async function emitOpenAndInit(sock: OpenedSocket, connectionId = "conn-1"): Promise<void> {
@@ -192,7 +198,11 @@ afterEach(async () => {
     }
     activeActivity = null;
     activeRun = null;
-    vi.useRealTimers();
+    expect(hoisted.voxmate.system.telemetry.error).not.toHaveBeenCalled();
+});
+
+afterAll(() => {
+    hoisted.restoreGlobal();
 });
 
 describe("RpcConnection lifecycle", () => {
@@ -302,6 +312,47 @@ describe("RpcConnection lifecycle", () => {
 
         activity.finish.resolve("ended");
         await runPromise;
+    });
+
+    test("clears RpcConnection startup timers when closed before the first tick under fake timers", async () => {
+        vi.useFakeTimers();
+
+        const activity = new ProbeSocketActivity(
+            "wss://platform.voxmate.com/b/chat@main/ws/chat/fast-close",
+            "chat",
+            "fast-close"
+        );
+        const runPromise = startActivity(activity);
+        await flushMicrotasks();
+
+        const sock = hoisted.sockets[0];
+        await emitOpenAndInit(sock);
+        await activity.ready;
+
+        activity.finish.resolve("done");
+        expect(await runPromise).toBe("done");
+        await flushMicrotasks();
+
+        expect(sock.closed).toBe(true);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    test("stopping a TaskQueue cancels its startup timer even while the owning activity stays active", () => {
+        vi.useFakeTimers();
+
+        const owner = new class extends Activity {
+            protected async run() {
+            }
+        }();
+        attachStubOrchestrator(owner);
+
+        const queue = new TaskQueue<number>(owner, () => undefined);
+        queue.start();
+        expect(vi.getTimerCount()).toBe(1);
+
+        queue.stop();
+        expect(owner.isActive).toBe(true);
+        expect(vi.getTimerCount()).toBe(0);
     });
 });
 

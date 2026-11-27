@@ -1171,6 +1171,8 @@ export abstract class Activity<T = any> {
             }, timeout);
         };
 
+        let clearOnEndHandler: DeregisterFunction = NOOP;
+
         const handle = zoneAwareTimerFunction(async () => {
             try {
                 await fn();
@@ -1182,12 +1184,24 @@ export abstract class Activity<T = any> {
             }
         }, timeout);
 
+        let cleared = false;
         const clearTimer = () => {
-            clearTimeout(handle);
+            if (cleared)
+                return;
+            cleared = true;
+            if (repeated)
+                clearInterval(handle);
+            else
+                clearTimeout(handle);
             clearOnEndHandler();
         };
 
-        const clearOnEndHandler = context.activity.onEnd(clearTimer);
+        const clearOnContextEnd = context.activity.onEnd(clearTimer);
+        const clearOnSelfEnd = context.activity === this ? NOOP : this.onEnd(clearTimer);
+        clearOnEndHandler = () => {
+            clearOnContextEnd();
+            clearOnSelfEnd();
+        };
 
         return clearTimer;
     }
@@ -1510,13 +1524,18 @@ export abstract class Activity<T = any> {
         return {
             promise: promise,
             awaitWithin: async duration => {
-                const settled = await this.race<UserInput | null>(promise, this.timeout<UserInput | null>(null, duration));
-                if (settled)
-                    return settled;
-                for (const claim of claims)
-                    if (claim.held)
-                        return claim.held;
-                return null;
+                const deadline = this.timeout<UserInput | null>(null, duration);
+                try {
+                    const settled = await this.race<UserInput | null>(promise, deadline.promise);
+                    if (settled)
+                        return settled;
+                    for (const claim of claims)
+                        if (claim.held)
+                            return claim.held;
+                    return null;
+                } finally {
+                    deadline.cancel();
+                }
             },
             commit: taken => {
                 for (const claim of claims) {
@@ -1992,18 +2011,22 @@ export abstract class Activity<T = any> {
         return this.makeActivityScopedTimer(setTimeout, fn, 0, {activity: this});
     }
 
-    private timeout<T>(value: T, timeout: number, resolving: boolean = true): Promise<T> {
+    private timeout<T>(value: T, timeout: number, resolving: boolean = true): { promise: Promise<T>; cancel: DeregisterFunction } {
         const promise = new ControllablePromise<T>();
-        this.setTimeout(() => {
+        const cancel = this.setTimeout(() => {
             if (resolving) promise.resolve(value);
             else promise.reject(value);
         }, timeout);
-        return promise;
+        return {promise, cancel};
     }
 
-    withTimeout<T>(timeoutValue: T, duration: number, ...promises: Promise<T>[]): Promise<T> {
-        const timeout = this.timeout(timeoutValue, duration);
-        return this.race(timeout, ...promises);
+    async withTimeout<T>(timeoutValue: T, duration: number, ...promises: Promise<T>[]): Promise<T> {
+        const deadline = this.timeout(timeoutValue, duration);
+        try {
+            return await this.race(deadline.promise, ...promises);
+        } finally {
+            deadline.cancel();
+        }
     }
 
     async withCancellation<T, TCancellation = any>(cancellation: Promise<TCancellation>, task: Promise<T>): Promise<CancellableOperationResult<T>> {
@@ -2034,9 +2057,13 @@ export abstract class Activity<T = any> {
         }
     }
 
-    resolveOrTimeout<T>(duration: number, promise: Promise<T>, throws: any = null): Promise<T> {
-        const timeout = this.timeout(throws ?? new Error("Timed out"), duration, false);
-        return this.race(timeout, promise);
+    async resolveOrTimeout<T>(duration: number, promise: Promise<T>, throws: any = null): Promise<T> {
+        const deadline = this.timeout(throws ?? new Error("Timed out"), duration, false);
+        try {
+            return await this.race(deadline.promise, promise);
+        } finally {
+            deadline.cancel();
+        }
     }
 
     protected async run(): Promise<T | null | undefined | void> {

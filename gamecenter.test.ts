@@ -1,6 +1,9 @@
-import {describe, expect, test, vi} from "vitest";
+import {afterAll, afterEach, beforeEach, describe, expect, test, vi} from "vitest";
 
-vi.hoisted(() => {
+const hoisted = vi.hoisted(() => {
+    const globals = globalThis as Record<string, unknown>;
+    const hadVoxmate = Object.prototype.hasOwnProperty.call(globals, "voxmate");
+    const previousVoxmate = globals["voxmate"];
     const voxmate = {
         environment: {
             info: () => ({device: {platform: "simulator"}, features: []}),
@@ -24,7 +27,16 @@ vi.hoisted(() => {
             },
         },
     };
-    (globalThis as Record<string, unknown>)["voxmate"] = voxmate;
+    globals["voxmate"] = voxmate;
+    return {
+        voxmate,
+        restoreGlobal: () => {
+            if (hadVoxmate)
+                globals["voxmate"] = previousVoxmate;
+            else
+                delete globals["voxmate"];
+        },
+    };
 });
 
 import {Activity, Orchestrator} from "./orc";
@@ -34,6 +46,18 @@ import {
     IGameCenterServiceLaunch,
     IGameCenterServiceResult,
 } from "./gamecenter";
+
+beforeEach(() => {
+    hoisted.voxmate.system.telemetry.error.mockClear();
+});
+
+afterEach(() => {
+    expect(hoisted.voxmate.system.telemetry.error).not.toHaveBeenCalled();
+});
+
+afterAll(() => {
+    hoisted.restoreGlobal();
+});
 
 function stubOrchestrator(): Orchestrator {
     return {

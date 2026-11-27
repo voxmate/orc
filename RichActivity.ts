@@ -3,6 +3,7 @@ import {Activity, CascadeEnd, Sayable} from "./orc";
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {
     AnyFunction,
+    DeregisterFunction,
     IKeyPress,
     KeyKind,
     QRCode,
@@ -24,6 +25,7 @@ export class TaskQueue<TTask> {
     private _running = true;
     private readonly _taskQueue: TTask[] = [];
     private trap: ControllablePromise<boolean> = new ControllablePromise<boolean>();
+    private _clearStartTimer: DeregisterFunction | null = null;
 
     constructor(readonly activity: Activity, readonly handler: TaskQueueHandler<TTask>) {
         this.setupTrap();
@@ -64,7 +66,8 @@ export class TaskQueue<TTask> {
     }
 
     start() {
-        this.activity.setTimeout(async () => {
+        this._clearStartTimer = this.activity.setTimeout(async () => {
+            this._clearStartTimer = null;
             while (this._running) {
                 const execute = await this.trap;
                 if (!execute) return;
@@ -84,6 +87,8 @@ export class TaskQueue<TTask> {
 
     stop() {
         this._running = false;
+        this._clearStartTimer?.();
+        this._clearStartTimer = null;
         this.springTrap();
     }
 

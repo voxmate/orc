@@ -15,5 +15,5 @@
 		"lib": ["es2017", "es2018.asynciterable"]
 	},
 	"include": ["*.ts", "navigation/*.ts", "../common/types.d.ts"],
-	"exclude": ["*.test.ts", "vitest.config.ts"]
+	"exclude": ["*.test.ts", "vitest.config.ts", "testSetup.ts", "testHelpers.ts"]
 }

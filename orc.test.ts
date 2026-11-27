@@ -1,7 +1,11 @@
-import {afterEach, beforeEach, describe, expect, test, vi} from "vitest";
+import {afterAll, afterEach, beforeEach, describe, expect, test, vi} from "vitest";
 
 const hoisted = vi.hoisted(() => {
+    const globals = globalThis as Record<string, unknown>;
+    const hadVoxmate = Object.prototype.hasOwnProperty.call(globals, "voxmate");
+    const previousVoxmate = globals["voxmate"];
     const grounded: number[] = [];
+    const telemetryError = vi.fn();
     const voxmate = {
         environment: {
             info() {
@@ -10,8 +14,7 @@ const hoisted = vi.hoisted(() => {
         },
         system: {
             telemetry: {
-                error() {
-                }
+                error: telemetryError
             }
         },
         input: {
@@ -31,12 +34,22 @@ const hoisted = vi.hoisted(() => {
             }
         }
     };
-    (globalThis as Record<string, unknown>)["voxmate"] = voxmate;
-    return {grounded};
+    globals["voxmate"] = voxmate;
+    return {
+        grounded,
+        telemetryError,
+        restoreGlobal: () => {
+            if (hadVoxmate)
+                globals["voxmate"] = previousVoxmate;
+            else
+                delete globals["voxmate"];
+        }
+    };
 });
 
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {Activity, CascadeEnd, IntrinsicError, isMissingPermission, Orchestrator, ThunkActivity} from "./orc";
+import {flushMicrotasks} from "./testHelpers";
 
 class DetachedActivity extends ThunkActivity {
 
@@ -83,15 +96,6 @@ function pendingVoxmatePromise<T>() {
     return Object.assign(promise, {cancel: () => undefined});
 }
 
-function tick(): Promise<void> {
-    return new Promise(resolve => setTimeout(resolve, 0));
-}
-
-async function flush(n: number = 12): Promise<void> {
-    for (let i = 0; i < n; ++i)
-        await Promise.resolve();
-}
-
 function track<T>(promise: Promise<T>): { value?: T; reason?: unknown; done: boolean } {
     const state: { value?: T; reason?: unknown; done: boolean } = {done: false};
     promise.then(v => {
@@ -120,6 +124,15 @@ function orchestratorOver(activity: Activity, stack: Activity[] = []): Orchestra
 
 beforeEach(() => {
     hoisted.grounded.length = 0;
+    hoisted.telemetryError.mockClear();
+});
+
+afterEach(() => {
+    expect(hoisted.telemetryError).not.toHaveBeenCalled();
+});
+
+afterAll(() => {
+    hoisted.restoreGlobal();
 });
 
 describe("isMissingPermission", () => {
@@ -162,7 +175,7 @@ describe("halt sealing", () => {
         const pending = pendingVoxmatePromise<string>();
 
         const wrapped = activity.wrap(pending);
-        await tick();
+        await flushMicrotasks();
 
         haltSentinelOf(activity);
         pending.resolve("late");
@@ -191,7 +204,7 @@ describe("halt targeting", () => {
         const listener = isolatedActivity(context);
 
         const waiting = listener.get().then(() => null, (e: any) => e);
-        await tick();
+        await flushMicrotasks();
 
         context.end(undefined);
         const thrown = await waiting;
@@ -207,7 +220,7 @@ describe("halt targeting", () => {
         const listener = isolatedActivity(context);
 
         const waiting = listener.get().then(() => null, (e: any) => e);
-        await tick();
+        await flushMicrotasks();
 
         listener.end(undefined);
         const thrown = await waiting;
@@ -293,9 +306,11 @@ describe("dual-lane input leases", () => {
         const loser = delivered === forListener ? context : listener;
         const stranded = delivered === forListener ? forContext : forListener;
 
-        const survivor = await Promise.race([loser.get(), tick().then(() => "lost")]);
+        const survivor = track(loser.get());
+        await flushMicrotasks();
 
-        expect(survivor).toBe(stranded);
+        expect(survivor.done).toBe(true);
+        expect(survivor.value).toBe(stranded);
     });
 
     test("a subordinate get() does not swallow a live input landing on the lane it loses", async () => {
@@ -303,7 +318,7 @@ describe("dual-lane input leases", () => {
         const listener = isolatedActivity(context);
 
         const waiting = listener.get();
-        await tick();
+        await flushMicrotasks();
 
         const forContext = gesture(1);
         const forListener = gesture(2);
@@ -314,9 +329,11 @@ describe("dual-lane input leases", () => {
         const loser = delivered === forListener ? context : listener;
         const stranded = delivered === forListener ? forContext : forListener;
 
-        const survivor = await Promise.race([loser.get(), tick().then(() => "lost")]);
+        const survivor = track(loser.get());
+        await flushMicrotasks();
 
-        expect(survivor).toBe(stranded);
+        expect(survivor.done).toBe(true);
+        expect(survivor.value).toBe(stranded);
     });
 
     test("the context's in-flight get() waits behind the subordinate's claim", async () => {
@@ -324,14 +341,14 @@ describe("dual-lane input leases", () => {
         const listener = isolatedActivity(context);
 
         const contextWaiting = track(context.get());
-        await flush();
+        await flushMicrotasks();
 
         const listenerWaiting = track(listener.get());
-        await flush();
+        await flushMicrotasks();
 
         const ui = gesture(1);
         context.input(ui);
-        await flush();
+        await flushMicrotasks();
 
         expect(listenerWaiting.value).toBe(ui);
         expect(contextWaiting.done).toBe(false);
@@ -342,18 +359,18 @@ describe("dual-lane input leases", () => {
         const listener = isolatedActivity(context);
 
         const contextWaiting = track(context.get());
-        await flush();
+        await flushMicrotasks();
 
         const listenerWaiting = track(listener.get());
-        await flush();
+        await flushMicrotasks();
 
         context.input(gesture(1));
-        await flush();
+        await flushMicrotasks();
         expect(listenerWaiting.done).toBe(true);
 
         const later = gesture(2);
         context.input(later);
-        await flush();
+        await flushMicrotasks();
 
         expect(contextWaiting.value).toBe(later);
     });
@@ -363,20 +380,20 @@ describe("dual-lane input leases", () => {
         const listener = isolatedActivity(context);
 
         const waiting = track(listener.get());
-        await flush();
+        await flushMicrotasks();
 
         context.input(gesture(1));
         listener.input(gesture(2));
-        await flush();
+        await flushMicrotasks();
 
         const stranger = gesture(3);
         context.input(stranger);
 
-        await flush();
+        await flushMicrotasks();
         expect(waiting.done).toBe(true);
 
         const served = track(context.get());
-        await flush();
+        await flushMicrotasks();
         expect(served.value).toBe(stranger);
     });
 });
@@ -384,19 +401,18 @@ describe("dual-lane input leases", () => {
 describe("getWithTimeout deadline arbitration", () => {
 
     beforeEach(() => vi.useFakeTimers());
-    afterEach(() => vi.useRealTimers());
 
     test("single-lane: an input landing in the same drain as the timeout is returned, not lost", async () => {
         const a = isolatedActivity();
 
         const waiting = track(a.getWithTimeout(1000));
-        await flush();
+        await flushMicrotasks();
 
         vi.advanceTimersByTime(1000);
         const ui = gesture(1);
         a.input(ui);
 
-        await flush();
+        await flushMicrotasks();
         expect(waiting.value).toBe(ui);
     });
 
@@ -405,13 +421,13 @@ describe("getWithTimeout deadline arbitration", () => {
         const listener = isolatedActivity(context);
 
         const waiting = track(listener.getWithTimeout(1000));
-        await flush();
+        await flushMicrotasks();
 
         vi.advanceTimersByTime(1000);
         const ui = gesture(1);
         listener.input(ui);
 
-        await flush();
+        await flushMicrotasks();
         expect(waiting.value).toBe(ui);
     });
 
@@ -420,7 +436,7 @@ describe("getWithTimeout deadline arbitration", () => {
         const listener = isolatedActivity(context);
 
         const waiting = track(listener.getWithTimeout(1000));
-        await flush();
+        await flushMicrotasks();
 
         vi.advanceTimersByTime(1000);
         await Promise.resolve();
@@ -428,7 +444,7 @@ describe("getWithTimeout deadline arbitration", () => {
         const ui = gesture(1);
         listener.input(ui);
 
-        await flush();
+        await flushMicrotasks();
         expect(waiting.value).toBe(ui);
     });
 
@@ -438,15 +454,15 @@ describe("getWithTimeout deadline arbitration", () => {
         for (let i = 0; i < 5; ++i) {
             const waiting = track(a.getWithTimeout(1000));
             vi.advanceTimersByTime(1000);
-            await flush();
+            await flushMicrotasks();
             expect(waiting.value).toBeNull();
         }
 
         const waiting = track(a.get());
-        await flush();
+        await flushMicrotasks();
         const ui = gesture(9);
         a.input(ui);
-        await flush();
+        await flushMicrotasks();
 
         expect(waiting.value).toBe(ui);
     });
@@ -455,25 +471,53 @@ describe("getWithTimeout deadline arbitration", () => {
         const a = isolatedActivity();
 
         const waiting = track(a.getWithTimeout(1000));
-        await flush();
+        await flushMicrotasks();
 
         vi.advanceTimersByTime(1000);
-        await flush();
+        await flushMicrotasks();
         expect(waiting.value).toBeNull();
 
         const ui = gesture(1);
         a.input(ui);
 
         const next = track(a.get());
-        await flush();
+        await flushMicrotasks();
         expect(next.value).toBe(ui);
+    });
+
+    test("an input arriving before the deadline resolves immediately and cancels the deadline timer", async () => {
+        const a = isolatedActivity();
+
+        const waiting = track(a.getWithTimeout(1000));
+        await flushMicrotasks();
+        expect(vi.getTimerCount()).toBe(1);
+
+        const ui = gesture(1);
+        a.input(ui);
+        await flushMicrotasks();
+
+        expect(waiting.value).toBe(ui);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    test("ending the activity while awaiting getWithTimeout cancels the deadline timer", async () => {
+        const a = isolatedActivity();
+
+        const waiting = track(a.getWithTimeout(1000));
+        await flushMicrotasks();
+        expect(vi.getTimerCount()).toBe(1);
+
+        a.end(undefined);
+        await flushMicrotasks();
+
+        expect(a.isFlowControl(waiting.reason)).toBe(true);
+        expect(vi.getTimerCount()).toBe(0);
     });
 });
 
 describe("delay inside a live say-group", () => {
 
     beforeEach(() => vi.useFakeTimers());
-    afterEach(() => vi.useRealTimers());
 
     test("an input during the delay barges the group and is carried by the barge", async () => {
         const a = isolatedActivity();
@@ -483,14 +527,14 @@ describe("delay inside a live say-group", () => {
             await a.delay(1000);
         }, false));
 
-        await flush();
+        await flushMicrotasks();
         a.input(ui);
-        await flush(60);
+        await flushMicrotasks(60);
 
         expect(barged.value).toBe(ui);
 
         const next = track(a.get());
-        await flush();
+        await flushMicrotasks();
         expect(next.done).toBe(false);
     });
 
@@ -503,11 +547,11 @@ describe("delay inside a live say-group", () => {
             await a.delay(1000);
         }, false));
 
-        await flush(60);
+        await flushMicrotasks(60);
         expect(barged.value).toBe(ui);
 
         const next = track(a.get());
-        await flush();
+        await flushMicrotasks();
         expect(next.done).toBe(false);
     });
 
@@ -518,19 +562,85 @@ describe("delay inside a live say-group", () => {
             await a.delay(1000);
         }, false));
 
-        await flush();
+        await flushMicrotasks();
         vi.advanceTimersByTime(1000);
-        await flush();
+        await flushMicrotasks();
 
         expect(done.done).toBe(true);
         expect(done.value).toBeNull();
 
         const ui = gesture(1);
         const next = track(a.get());
-        await flush();
+        await flushMicrotasks();
         a.input(ui);
-        await flush();
+        await flushMicrotasks();
         expect(next.value).toBe(ui);
+    });
+
+    test("ending the activity during a say-group delay cancels the deadline timer", async () => {
+        const a = isolatedActivity();
+
+        const pending = track(a.asSayGroup(async () => {
+            await a.delay(1000);
+        }, false));
+
+        await flushMicrotasks();
+        expect(vi.getTimerCount()).toBe(1);
+
+        a.end(undefined);
+        await flushMicrotasks();
+
+        expect(a.isFlowControl(pending.reason)).toBe(true);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+});
+
+describe("withTimeout and resolveOrTimeout timer cleanup", () => {
+
+    beforeEach(() => vi.useFakeTimers());
+
+    test("withTimeout cancels its deadline timer when an input promise wins", async () => {
+        const a = isolatedActivity();
+        const work = new ControllablePromise<string>();
+
+        const raced = track(a.withTimeout("timed-out", 1000, work));
+        await flushMicrotasks();
+        expect(vi.getTimerCount()).toBe(1);
+
+        work.resolve("ok");
+        await flushMicrotasks();
+
+        expect(raced.value).toBe("ok");
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    test("resolveOrTimeout cancels its deadline timer when the promise resolves before timeout", async () => {
+        const a = isolatedActivity();
+        const work = new ControllablePromise<string>();
+
+        const raced = track(a.resolveOrTimeout(1000, work));
+        await flushMicrotasks();
+        expect(vi.getTimerCount()).toBe(1);
+
+        work.resolve("ok");
+        await flushMicrotasks();
+
+        expect(raced.value).toBe("ok");
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    test("ending a subordinate activity cancels its own timers even while its context stays alive", async () => {
+        const context = isolatedActivity();
+        const listener = isolatedActivity(context);
+
+        listener.setTimeout(() => undefined, 5000);
+        expect(vi.getTimerCount()).toBe(1);
+
+        listener.end(undefined);
+        await flushMicrotasks();
+
+        expect(context.isActive).toBe(true);
+        expect(vi.getTimerCount()).toBe(0);
     });
 });
 
@@ -607,8 +717,8 @@ describe("cascade teardown", () => {
 
         try {
             await orc.exec(new Parent(), true);
-            await tick();
-            await tick();
+            await flushMicrotasks();
+            await flushMicrotasks();
         } finally {
             (orc as any).zones.stop();
         }
@@ -664,8 +774,8 @@ describe("cascade teardown", () => {
 
         try {
             returned = await orc.exec(root, true);
-            await tick();
-            await tick();
+            await flushMicrotasks();
+            await flushMicrotasks();
         } finally {
             (orc as any).zones.stop();
         }

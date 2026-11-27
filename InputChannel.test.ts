@@ -1,6 +1,7 @@
-import {afterEach, beforeEach, describe, expect, test, vi} from "vitest";
+import {beforeEach, describe, expect, test, vi} from "vitest";
 import type {UserInput} from "@voxmate/voxmate";
 import {HALT_SENTINEL, INPUT_REPLAY_TTL_MS, InputChannel} from "./InputChannel";
+import {flushMicrotasks} from "./testHelpers";
 
 function nextOf(ch: InputChannel): Promise<UserInput> {
     return ch.claim().promise;
@@ -8,11 +9,6 @@ function nextOf(ch: InputChannel): Promise<UserInput> {
 
 function mk(seq: number, kind: UserInput["kind"] = "gesture", origin: number = Date.now()): UserInput {
     return {sequence: seq, isInterrupt: false, kind, origin} as unknown as UserInput;
-}
-
-async function flush(): Promise<void> {
-    for (let i = 0; i < 4; ++i)
-        await Promise.resolve();
 }
 
 function track<T>(promise: Promise<T>): { value?: T; reason?: unknown; done: boolean } {
@@ -38,7 +34,7 @@ describe("rendezvous (last-consumer-wins)", () => {
         const ui = mk(1);
 
         expect(ch.input(ui)).toBe(true);
-        await flush();
+        await flushMicrotasks();
 
         expect(awaiter.value).toBe(ui);
     });
@@ -50,7 +46,7 @@ describe("rendezvous (last-consumer-wins)", () => {
         const ui = mk(1);
 
         ch.input(ui);
-        await flush();
+        await flushMicrotasks();
 
         expect(current.value).toBe(ui);
         expect(orphaned.done).toBe(false);
@@ -63,7 +59,7 @@ describe("rendezvous (last-consumer-wins)", () => {
         expect(ch.input(ui)).toBe(true);
 
         const replay = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(replay.value).toBe(ui);
     });
 
@@ -74,11 +70,11 @@ describe("rendezvous (last-consumer-wins)", () => {
         ch.input(latest);
 
         const first = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(first.value).toBe(latest);
 
         const second = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(second.done).toBe(false);
     });
 });
@@ -86,7 +82,6 @@ describe("rendezvous (last-consumer-wins)", () => {
 describe("buffer freshness TTL", () => {
 
     beforeEach(() => vi.useFakeTimers());
-    afterEach(() => vi.useRealTimers());
 
     test("a buffered input replays when consumed within the TTL", async () => {
         vi.setSystemTime(0);
@@ -96,7 +91,7 @@ describe("buffer freshness TTL", () => {
 
         vi.setSystemTime(INPUT_REPLAY_TTL_MS - 1);
         const replay = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(replay.value).toBe(ui);
     });
 
@@ -107,12 +102,12 @@ describe("buffer freshness TTL", () => {
 
         vi.setSystemTime(INPUT_REPLAY_TTL_MS);
         const stale = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(stale.done).toBe(false);
 
         const fresh = mk(2);
         ch.input(fresh);
-        await flush();
+        await flushMicrotasks();
         expect(stale.value).toBe(fresh);
     });
 
@@ -123,11 +118,11 @@ describe("buffer freshness TTL", () => {
 
         vi.setSystemTime(INPUT_REPLAY_TTL_MS + 1000);
         track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
 
         vi.setSystemTime(INPUT_REPLAY_TTL_MS + 1000);
         const again = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(again.done).toBe(false);
     });
 });
@@ -142,12 +137,12 @@ describe("claim lifecycle", () => {
         claim.abandon();
         const ui = mk(1);
         expect(ch.input(ui)).toBe(true);
-        await flush();
+        await flushMicrotasks();
 
         expect(tracked.done).toBe(false);
 
         const next = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(next.value).toBe(ui);
     });
 
@@ -159,7 +154,7 @@ describe("claim lifecycle", () => {
         stale.abandon();
         const ui = mk(1);
         ch.input(ui);
-        await flush();
+        await flushMicrotasks();
 
         expect(current.value).toBe(ui);
     });
@@ -170,14 +165,14 @@ describe("claim lifecycle", () => {
         const ui = mk(1);
 
         ch.input(ui);
-        await flush();
+        await flushMicrotasks();
 
         expect(claim.held).toBe(ui);
         claim.commit();
         expect(claim.held).toBeNull();
 
         const next = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(next.done).toBe(false);
     });
 
@@ -187,11 +182,11 @@ describe("claim lifecycle", () => {
         const ui = mk(1);
 
         ch.input(ui);
-        await flush();
+        await flushMicrotasks();
         claim.abandon();
 
         const next = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(next.value).toBe(ui);
     });
 
@@ -203,13 +198,13 @@ describe("claim lifecycle", () => {
 
         ch.input(older);
         ch.input(newer);
-        await flush();
+        await flushMicrotasks();
 
         expect(claim.held).toBe(older);
         claim.abandon();
 
         const next = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(next.value).toBe(newer);
     });
 
@@ -221,13 +216,13 @@ describe("claim lifecycle", () => {
 
         ch.input(first);
         ch.input(second);
-        await flush();
+        await flushMicrotasks();
 
         expect(claim.held).toBe(first);
         claim.commit();
 
         const next = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(next.value).toBe(second);
     });
 
@@ -239,7 +234,7 @@ describe("claim lifecycle", () => {
         inner.abandon();
         const ui = mk(1);
         ch.input(ui);
-        await flush();
+        await flushMicrotasks();
 
         expect(outer.value).toBe(ui);
     });
@@ -255,13 +250,13 @@ describe("taps (LIFO claiming)", () => {
 
         const ui = mk(1);
         expect(ch.input(ui)).toBe(true);
-        await flush();
+        await flushMicrotasks();
 
         expect(claimed).toEqual([ui]);
         expect(awaiter.done).toBe(false);
 
         const next = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(next.done).toBe(false);
     });
 
@@ -284,7 +279,7 @@ describe("taps (LIFO claiming)", () => {
 
         const gesture = mk(1, "gesture");
         ch.input(gesture);
-        await flush();
+        await flushMicrotasks();
 
         expect(claimed).toEqual([]);
         expect(awaiter.value).toBe(gesture);
@@ -301,7 +296,7 @@ describe("taps (LIFO claiming)", () => {
         const awaiter = track(nextOf(ch));
         const ui = mk(2);
         ch.input(ui);
-        await flush();
+        await flushMicrotasks();
 
         expect(claimed).toHaveLength(1);
         expect(awaiter.value).toBe(ui);
@@ -318,7 +313,7 @@ describe("observers (non-claiming)", () => {
 
         const ui = mk(1);
         ch.input(ui);
-        await flush();
+        await flushMicrotasks();
 
         expect(seen).toEqual([ui]);
         expect(awaiter.value).toBe(ui);
@@ -356,7 +351,7 @@ describe("dispose", () => {
         const awaiter = track(nextOf(ch));
 
         ch.dispose();
-        await flush();
+        await flushMicrotasks();
 
         expect(awaiter.reason).toBe(HALT_SENTINEL);
     });
@@ -366,7 +361,7 @@ describe("dispose", () => {
         ch.dispose();
 
         const awaiter = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(awaiter.reason).toBe(HALT_SENTINEL);
     });
 
@@ -396,7 +391,7 @@ describe("dispose", () => {
         const awaiter = track(nextOf(ch));
 
         ch.dispose();
-        await flush();
+        await flushMicrotasks();
         expect(awaiter.reason).toBe(HALT_SENTINEL);
 
         const ui = mk(1);
@@ -410,7 +405,7 @@ describe("dispose", () => {
         ch.dispose();
 
         const awaiter = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(awaiter.value).toBeUndefined();
         expect(awaiter.reason).toBe(HALT_SENTINEL);
     });
@@ -424,7 +419,7 @@ describe("queue (input nobody was listening for)", () => {
         ch.queue(ui);
 
         const awaiter = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(awaiter.value).toBe(ui);
     });
 
@@ -434,31 +429,26 @@ describe("queue (input nobody was listening for)", () => {
         ch.queue(mk(1));
 
         const awaiter = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(awaiter.reason).toBe(HALT_SENTINEL);
     });
 
     test("a buffered input goes stale under the same TTL", async () => {
         vi.useFakeTimers();
-        try {
-            vi.setSystemTime(0);
-            const ch = new InputChannel();
-            ch.queue(mk(1));
+        vi.setSystemTime(0);
+        const ch = new InputChannel();
+        ch.queue(mk(1));
 
-            vi.setSystemTime(INPUT_REPLAY_TTL_MS);
-            const stale = track(nextOf(ch));
-            await flush();
-            expect(stale.done).toBe(false);
-        } finally {
-            vi.useRealTimers();
-        }
+        vi.setSystemTime(INPUT_REPLAY_TTL_MS);
+        const stale = track(nextOf(ch));
+        await flushMicrotasks();
+        expect(stale.done).toBe(false);
     });
 });
 
 describe("single-origin freshness (windows don't compose)", () => {
 
     beforeEach(() => vi.useFakeTimers());
-    afterEach(() => vi.useRealTimers());
 
     test("freshness is measured from the input's ingestion origin, not its channel arrival", async () => {
         vi.setSystemTime(0);
@@ -470,7 +460,7 @@ describe("single-origin freshness (windows don't compose)", () => {
 
         vi.setSystemTime(INPUT_REPLAY_TTL_MS);
         const stale = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(stale.done).toBe(false);
     });
 
@@ -485,7 +475,7 @@ describe("single-origin freshness (windows don't compose)", () => {
 
         vi.setSystemTime(INPUT_REPLAY_TTL_MS);
         const stale = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(stale.done).toBe(false);
     });
 
@@ -496,7 +486,7 @@ describe("single-origin freshness (windows don't compose)", () => {
         ch.input(ui);
 
         const stale = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(stale.done).toBe(false);
     });
 
@@ -511,7 +501,7 @@ describe("single-origin freshness (windows don't compose)", () => {
 
         vi.setSystemTime(INPUT_REPLAY_TTL_MS - 1);
         const replay = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(replay.value).toBe(ui);
     });
 });
@@ -519,7 +509,6 @@ describe("single-origin freshness (windows don't compose)", () => {
 describe("carried lane (Activity.getInterrupt)", () => {
 
     beforeEach(() => vi.useFakeTimers());
-    afterEach(() => vi.useRealTimers());
 
     test("returns a carried input inside the window and consumes it", () => {
         vi.setSystemTime(0);
@@ -590,7 +579,7 @@ describe("lane separation", () => {
         ch.carry(mk(1));
 
         const awaiter = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(awaiter.done).toBe(false);
     });
 
@@ -603,7 +592,7 @@ describe("lane separation", () => {
 
         expect(ch.takeCarried()).toBe(carried);
         const awaiter = track(nextOf(ch));
-        await flush();
+        await flushMicrotasks();
         expect(awaiter.value).toBe(queued);
     });
 
