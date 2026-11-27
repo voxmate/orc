@@ -29,7 +29,12 @@ export function useBackend<C extends abstract new (...a: any[]) => any>(branch: 
 }
 
 function tenantNameOf(ident: string): string {
-    return ident.startsWith("system:") ? ident.slice("system:".length) : ident;
+    if (ident.startsWith("system:"))
+        return ident.slice("system:".length);
+    const slash = ident.lastIndexOf("/");
+    if (slash >= 0 && slash < ident.length - 1)
+        return ident.slice(slash + 1);
+    return ident;
 }
 
 async function dispatch(script: string, action: string, input: unknown): Promise<unknown> {

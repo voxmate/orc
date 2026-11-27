@@ -111,7 +111,9 @@ const DENIED_ACTIONS: IDict<string> = {
 
 export function permissionDeniedSentence(e: PermissionDenial): string {
     const action = (e.permission && DENIED_ACTIONS[e.permission]) || "do that";
-    return `This app can't ${action} because you didn't allow it.`;
+    const manifestName = voxmate.system.reflection.getVoxletManifest().name;
+    const subject = manifestName && manifestName.trim().length > 0 ? manifestName.trim() : "This app";
+    return `${subject} can't ${action} because you didn't allow it.`;
 }
 
 interface Link {

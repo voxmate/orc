@@ -23,7 +23,6 @@ import voxmate, {
 import {ControllablePromise, toArray} from "@voxmate/voxmate/utility/common";
 import {arrayToText} from "@voxmate/voxmate/utility/array";
 import {Entity, PhoneNumberEntity, URLEntity, YoutubeVideoEntity} from "./Entities";
-import {timeFromNow} from "@voxmate/voxmate/utility/time";
 
 export type PermissionRequest = {
     [perm in VoxmatePermission]?: string
@@ -478,19 +477,11 @@ export abstract class RollActivity<T = any> extends Activity<T> {
 
     protected async goto(ident: string, payload?: any, version?: number): Promise<any | undefined> {
 
-        const block = voxmate.system.subscriptions.getBlockInfo();
-
-        if (block.blocked) {
-            await this.sound(Sound.Bad);
-            await this.sayInfo(block.message.replace(/\$WHEN/g, timeFromNow(block.lifts)));
-            return null;
-        } else
-
-            try {
-                const data = await this.wrap(voxmate.system.goto(ident, payload, version));
-                if (data.code === 0)
-                    return data.data ?? {};
-            } catch (e) {
+        try {
+            const data = await this.wrap(voxmate.system.goto(ident, payload, version));
+            if (data.code === 0)
+                return data.data ?? {};
+        } catch (e) {
                 if (e == "INVALID_VERSION") {
                     await this.say("Unable to start App, because it requires a newer version of Voxmate.");
                     await this.say("Please update Voxmate in Google Play.");

@@ -530,7 +530,6 @@ export abstract class BasePlayer<TResult = any> extends RollActivity<TResult> {
                         switch (gesture) {
 
                             case Gesture.DoubleUp:
-                            case Gesture.Hat:
                                 if (!this._seekDisabled) {
                                     position -= LONG_FORWARD_JUMP;
                                     longSeekBack = true;
