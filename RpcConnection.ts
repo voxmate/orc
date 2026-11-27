@@ -25,12 +25,6 @@ import {
     isRPCResponse
 } from "./RPCUtility";
 
-const SECOND = 1000;
-
-const RPC_UPGRADE_NORMAL = 5 * 60 * SECOND;
-const RPC_UPGRADE_QUICK = 10 * SECOND;
-const RPC_OPERATION_TIMEOUT = 5000;
-
 export class RPCError extends SocketError {
 }
 
@@ -95,7 +89,6 @@ type RpcTask = {
 
 class RpcConnection implements RpcClient, ISocketPacketHandler {
 
-    private readonly _target: SocketTarget;
     private readonly _events: { [channel: string]: RpcEventHandler[] };
     private readonly _methods: { [method: string]: RpcMethodHandler };
 
@@ -120,7 +113,6 @@ class RpcConnection implements RpcClient, ISocketPacketHandler {
     private _closed = false;
 
     constructor(private readonly owner: Activity, request: RpcConnectRequest) {
-        this._target = request.target;
         this._events = {...request.events};
         this._methods = {...request.methods};
 
@@ -348,8 +340,6 @@ class RpcConnection implements RpcClient, ISocketPacketHandler {
 
         await this.owner.haltIfEnded();
         await this._connected;
-
-        this.scheduleUpgrade(true);
     }
 
     close() {
@@ -358,112 +348,6 @@ class RpcConnection implements RpcClient, ISocketPacketHandler {
         this._closed = true;
         this._blockingTasks.stop();
         this._socket.close();
-    }
-
-    /*
-        The server recycles long-lived sockets. Interleave a fresh one and hand the
-        protocol over before the old one is dropped, so the consumer never sees a gap.
-     */
-    private scheduleUpgrade(normal: boolean) {
-        this.owner.setTimeout(async () => {
-            await this.upgrade();
-        }, normal ? RPC_UPGRADE_NORMAL : RPC_UPGRADE_QUICK);
-    }
-
-    private async upgrade() {
-
-        if (this._closed)
-            return;
-
-        try {
-            const succeeded = await this.owner.withTimeout(false, 10000, this.replaceSocket());
-            if (!succeeded)
-                console.error("Unable to upgrade socket");
-            this.scheduleUpgrade(succeeded);
-
-        } catch (e) {
-
-            if (this.owner.ended)
-                return;
-
-            console.log("Upgrade Exception", JSON.stringify(e));
-
-            if (e instanceof SocketUpgradeFail)
-                this.onSocketConnectionLoss();
-
-            this.scheduleUpgrade(false);
-        }
-    }
-
-    private async replaceSocket(): Promise<boolean> {
-
-        const handshake = new class implements ISocketPacketHandler {
-
-            readonly upgrade = new ControllablePromise<string>();
-
-            onSocketConnectionLoss() {
-                this.upgrade.reject(new SocketUpgradeFail("Lost connection while upgrading..."));
-            }
-
-            onSocketError(error: string) {
-                console.error("SOCKET ERROR", error);
-                this.upgrade.reject(new SocketUpgradeFail(`While Upgrading Got Socket Error: ${error}`));
-            }
-
-            onSocketMessage(json: string) {
-                const message = JSON.parse(json) as IRPCMessage;
-                if (isRPCInitMessage(message)) {
-                    this.upgrade.resolve(message.connectionId);
-                } else {
-                    throw new RPCProtocolError("Expected an init message");
-                }
-            }
-        };
-
-        const replacement = new SocketConnection(this.owner, this._target, handshake);
-        const cancelCloseOnEnd = this.owner.onEnd(() => replacement.close());
-
-        const openedOk = await this.owner.resolveOrTimeout<boolean>(RPC_OPERATION_TIMEOUT,
-            replacement.openedSuccessfully(), new SocketUpgradeFail("Unable to open socket in time"));
-
-        if (!openedOk)
-            throw new SocketUpgradeFail("Unable to open socket");
-
-        const connectionId = await this.owner.resolveOrTimeout(RPC_OPERATION_TIMEOUT, handshake.upgrade,
-            new SocketUpgradeFail("Unable to get connection id"));
-
-        console.log("ConnectionId", connectionId);
-
-        const retired = this._socket;
-        await retired.replaceHandler(new SupersededSocketHandler());
-
-        this._socket = replacement;
-        await replacement.replaceHandler(this);
-
-        retired.close();
-        cancelCloseOnEnd();
-
-        await this.signalReady();
-
-        return true;
-    }
-}
-
-/*
-    The socket an upgrade retired. It is closed a beat later, and anything it still
-    reports belongs to a connection nobody is listening to any more.
- */
-class SupersededSocketHandler implements ISocketPacketHandler {
-    onSocketConnectionLoss() {
-        console.log("Parent Connection Closed");
-    }
-
-    onSocketError(error: string) {
-        console.log("Parent Connection Error: " + error);
-    }
-
-    onSocketMessage(message: string) {
-        console.log("Parent Connection MSG: " + message);
     }
 }
 

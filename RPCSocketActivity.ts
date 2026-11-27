@@ -79,6 +79,16 @@ export function clientRPC(method: string, blocking: boolean = true) {
     };
 }
 
+export interface RPCSocketOptions {
+    matchTicket?: string;
+    headers?: { [header: string]: string };
+}
+
+function isPlatformSocketUrl(url: string): boolean {
+    const match = /^[a-z][a-z0-9+.-]*:\/\/([^/?#:]+)/i.exec(url);
+    return match !== null && match[1].toLowerCase() === "platform.voxmate.com";
+}
+
 /*
     An ordinary activity that owns the screen for the duration of an RPC session. The
     connection is a service it holds, not a base class it inherits.
@@ -88,11 +98,35 @@ export abstract class RPCSocketActivity<T = any> extends RichActivity<T> {
     private _client: RpcClient | null = null;
 
     // noinspection TypeScriptAbstractClassConstructorCanBeMadeProtected
-    constructor(private readonly url: string, private readonly service: string, private readonly roomId: string) {
+    constructor(
+        private readonly url: string,
+        private readonly service: string,
+        private readonly roomId: string,
+        private readonly socketOptions: RPCSocketOptions = {}
+    ) {
         super({
             loadingErrorPrompt: "Error connecting",
             loadingPrompt: "Connecting, please wait...",
         });
+    }
+
+    protected getServerUrl(): string {
+        return this.url;
+    }
+
+    protected getService(): string {
+        return this.service;
+    }
+
+    protected getRoomId(): string {
+        return this.roomId;
+    }
+
+    protected getExtraHeaders(): { [header: string]: string } {
+        const headers: { [header: string]: string } = {...(this.socketOptions.headers ?? {})};
+        if (this.socketOptions.matchTicket)
+            headers["X-Match-Ticket"] = this.socketOptions.matchTicket;
+        return headers;
     }
 
     private connectRequest(): RpcConnectRequest {
@@ -107,14 +141,23 @@ export abstract class RPCSocketActivity<T = any> extends RichActivity<T> {
         for (const method in declaredMethods)
             methods[method] = bind<RpcMethodHandler["run"]>(this, declaredMethods[method]);
 
+        const url = this.getServerUrl();
+        const headers: { [header: string]: string } = {
+            "Service": this.getService(),
+            "Service-Room-Id": this.getRoomId(),
+            ...this.getExtraHeaders()
+        };
+
+        if (this.socketOptions.matchTicket && !headers["X-Match-Ticket"])
+            headers["X-Match-Ticket"] = this.socketOptions.matchTicket;
+
+        if (!isPlatformSocketUrl(url))
+            headers["Voxmate-User-Id"] = "***";
+
         return {
             target: {
-                url: this.url,
-                headers: {
-                    "Service": this.service,
-                    "Service-Room-Id": this.roomId,
-                    "Voxmate-User-Id": "***"
-                }
+                url: url,
+                headers: headers
             },
             events: events,
             methods: methods

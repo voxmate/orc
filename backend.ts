@@ -1,6 +1,7 @@
 import {voxmate, type IHttpResult} from "@voxmate/voxmate";
 
 const PLATFORM_BACKEND_BASE = "https://platform.voxmate.com/b/";
+const PLATFORM_BACKEND_WS_BASE = "wss://platform.voxmate.com/b/";
 const DEFAULT_BRANCH = "main";
 const SHA_HEADER = "x-voxmate-sha";
 
@@ -28,7 +29,7 @@ export function useBackend<C extends abstract new (...a: any[]) => any>(branch: 
     });
 }
 
-function tenantNameOf(ident: string): string {
+export function tenantNameOf(ident: string): string {
     const base = ident.split("@")[0];
     if (base.startsWith("system:"))
         return base.slice("system:".length);
@@ -36,6 +37,29 @@ function tenantNameOf(ident: string): string {
     if (slash >= 0 && slash < base.length - 1)
         return base.slice(slash + 1);
     return base;
+}
+
+export function backendUrl(ident?: string, path: string = "", branch: string = DEFAULT_BRANCH): string {
+    const resolvedIdent = ident || voxmate.system.reflection.getVoxletManifest().ident;
+    return `${PLATFORM_BACKEND_BASE}${tenantNameOf(resolvedIdent)}@${branch}${normalizePath(path)}`;
+}
+
+export function backendSocketUrl(ident?: string, path: string = "", branch: string = DEFAULT_BRANCH): string {
+    const resolvedIdent = ident || voxmate.system.reflection.getVoxletManifest().ident;
+    return `${wsBase()}${tenantNameOf(resolvedIdent)}@${branch}${normalizePath(path)}`;
+}
+
+function normalizePath(path: string): string {
+    if (!path)
+        return "";
+    return path.startsWith("/") ? path : `/${path}`;
+}
+
+function wsBase(): string {
+    const override = (globalThis as Record<string, unknown>)["PLATFORM_BACKEND_WS_BASE"];
+    if (typeof override === "string" && override.length > 0)
+        return override.endsWith("/") ? override : `${override}/`;
+    return PLATFORM_BACKEND_WS_BASE;
 }
 
 async function dispatch(script: string, action: string, input: unknown): Promise<unknown> {
