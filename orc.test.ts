@@ -49,6 +49,7 @@ const hoisted = vi.hoisted(() => {
 
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {Activity, CascadeEnd, IntrinsicError, isMissingPermission, Orchestrator, ThunkActivity} from "./orc";
+import {RollActivity} from "./RollActivity";
 import {flushMicrotasks} from "./testHelpers";
 
 class DetachedActivity extends ThunkActivity {
@@ -847,5 +848,34 @@ describe("cascade teardown", () => {
         expect(parent.outcome).toEqual({kind: "cancelled", by: "halt", value: undefined});
         expect(child!.outcome).toEqual({kind: "cancelled", by: "cascade"});
         expect(child!.isActive).toBe(false);
+    });
+});
+
+describe("RollActivity.goto", () => {
+
+    test("returns undefined cleanly when consent is denied instead of crashing the caller", async () => {
+        const system = (globalThis as any).voxmate.system;
+        const prevGoto = system.goto;
+        system.goto = vi.fn().mockRejectedValue(new IntrinsicError("CONSENT_DENIED"));
+
+        class ProbeRollActivity extends RollActivity {
+            protected async run(): Promise<void> {
+            }
+
+            async launch(ident: string): Promise<any> {
+                return await this.goto(ident);
+            }
+
+            override async wrap<T>(promise: Promise<T>): Promise<T> {
+                return await promise;
+            }
+        }
+
+        const activity = new ProbeRollActivity();
+        try {
+            await expect(activity.launch("github.com/voxmate/voxlets/radio")).resolves.toBeUndefined();
+        } finally {
+            system.goto = prevGoto;
+        }
     });
 });

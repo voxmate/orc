@@ -489,7 +489,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
                 } else if (e == "NO_INTERNET") {
                     await this.say(`Unable to start ${ident}. Check your Internet connection.`);
                     return undefined;
-                } else if (e == "INTERRUPTED") {
+                } else if (e == "INTERRUPTED" || e == "CONSENT_DENIED") {
                     return undefined;
                 } else if (isPermissionDenied(e)) {
                     await this.speakPermissionDenial(e);
