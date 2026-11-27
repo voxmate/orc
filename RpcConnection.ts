@@ -219,7 +219,7 @@ class RpcConnection implements RpcClient, ISocketPacketHandler {
         if (handlers.length === 0)
             console.warn("No handlers for", event.channel);
 
-        for (const handler of handlers)
+        for (const handler of [...handlers])
             this.dispatch({protocol: "event", data: event.data, handler: handler});
     }
 
@@ -254,9 +254,7 @@ class RpcConnection implements RpcClient, ISocketPacketHandler {
         if (task.handler.blocking) {
             this._blockingTasks.enqueue(task);
         } else {
-            this.owner.setTimeout(async () => {
-                await this.runTask(task);
-            });
+            void this.runTask(task);
         }
     }
 

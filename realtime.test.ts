@@ -82,6 +82,7 @@ const hoisted = vi.hoisted(() => {
             nextSocketId = 1;
             sockets.length = 0;
             voxmate.system.telemetry.error.mockClear();
+            voxmate.audio.say.mockClear();
         },
         restoreGlobal: () => {
             if (hadVoxmate)
@@ -96,7 +97,7 @@ import {SocketEventKind, SocketState} from "@voxmate/voxmate";
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {Activity, Orchestrator} from "./orc";
 import {TaskQueue} from "./RichActivity";
-import {RPCConnectionLost, RPCSocketActivity, RPCSocketOptions} from "./RPCSocketActivity";
+import {RPCConnectionLost, RPCSocketActivity, RPCSocketOptions, subscribe} from "./RPCSocketActivity";
 import {connectRpc} from "./RpcConnection";
 import {ISocketPacketHandler, SocketConnection, SocketError, UnableToConnectSocketError} from "./SocketConnection";
 import {flushMicrotasks} from "./testHelpers";
@@ -173,7 +174,10 @@ function startActivity<T>(activity: RPCSocketActivity<T>): Promise<T> {
     activeRun = (async () => {
         try {
             await (activity as any).init();
-            return await (activity as any).run();
+            return await Promise.race([
+                (activity as any).run(),
+                activity.endPromise,
+            ]);
         } finally {
             if (!activity.ended)
                 activity.end(undefined);
@@ -200,6 +204,7 @@ afterEach(async () => {
     }
     activeActivity = null;
     activeRun = null;
+    vi.useRealTimers();
     expect(hoisted.voxmate.system.telemetry.error).not.toHaveBeenCalled();
 });
 
@@ -355,6 +360,72 @@ describe("RpcConnection lifecycle", () => {
         queue.stop();
         expect(owner.isActive).toBe(true);
         expect(vi.getTimerCount()).toBe(0);
+    });
+
+    test("non-blocking @subscribe handler runs synchronously before a back-to-back SocketEventKind.Close frame", async () => {
+        vi.useFakeTimers();
+
+        class TerminalUpdateActivity extends RPCSocketActivity<{ ok: boolean; error?: string }> {
+            readonly ready = new ControllablePromise<void>();
+            readonly finish = new ControllablePromise<{ ok: boolean; error?: string }>();
+            readonly receivedUpdates: any[] = [];
+
+            constructor() {
+                super(
+                    "wss://platform.voxmate.com/b/gamecenter@main/ws/purgatory/p1",
+                    "purgatory",
+                    "p1"
+                );
+            }
+
+            private async onUpdate(data: any) {
+                this.receivedUpdates.push(data);
+                this.end({ok: false, error: "Leaving the party"});
+            }
+
+            async runConnected(): Promise<{ ok: boolean; error?: string }> {
+                this.ready.resolve();
+                return await this.finish;
+            }
+        }
+        // Apply the @subscribe("update", false) decorator directly (tsconfig excludes *.test.ts from experimentalDecorators).
+        subscribe("update", false)(TerminalUpdateActivity.prototype, "onUpdate");
+
+        const activity = new TerminalUpdateActivity();
+        const runPromise = startActivity(activity);
+        await flushMicrotasks();
+
+        const sock = hoisted.sockets[0];
+        await emitOpenAndInit(sock);
+        await activity.ready;
+
+        // Deliver terminal update immediately followed by Close with zero timer advance.
+        const payload = {partyId: "p1", status: "waiting", me: {member: false}};
+        await sock.callback(
+            {state: SocketState.Open, bufferedAmount: 0, protocol: "", extensions: ""},
+            {
+                kind: SocketEventKind.TextMessage,
+                sequence: 3,
+                text: JSON.stringify({protocol: "event", channel: "update", data: payload}),
+            }
+        );
+        await sock.callback(
+            {state: SocketState.Closed, bufferedAmount: 0, protocol: "", extensions: ""},
+            {kind: SocketEventKind.Close, sequence: 4}
+        );
+
+        await flushMicrotasks();
+        await vi.advanceTimersByTimeAsync(10);
+        await flushMicrotasks();
+
+        expect(activity.receivedUpdates).toEqual([payload]);
+        expect(await runPromise).toEqual({ok: false, error: "Leaving the party"});
+        expect(hoisted.voxmate.audio.say).not.toHaveBeenCalledWith(
+            "Server closed the connection",
+            expect.anything()
+        );
+        expect(hoisted.voxmate.audio.say).not.toHaveBeenCalled();
+        expect(sock.closed).toBe(true);
     });
 });
 
