@@ -3,7 +3,6 @@ import {Activity, CascadeEnd, Sayable} from "./orc";
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {
     AnyFunction,
-    IHttpResult,
     IKeyPress,
     KeyKind,
     QRCode,
@@ -462,8 +461,6 @@ class FormActivity extends RollActivity {
 
 export abstract class RichActivity<T = any> extends RollActivity<T> {
 
-    static FHTTP_HOST = "https://api.voxmate.com/v1/";
-
     override async start(): Promise<void | T | null> {
         try {
             return await super.start();
@@ -486,58 +483,6 @@ export abstract class RichActivity<T = any> extends RollActivity<T> {
         taskQueue.start();
 
         return taskQueue;
-    }
-
-    async fhttp<T = any>(fn: string, action: string, payload: any = {}, retrying: boolean = false): Promise<T | null> {
-
-        let host = RichActivity.FHTTP_HOST;
-
-        let response: IHttpResult;
-        try {
-            response = await this.httpMakeRequest(
-                host + fn, "POST", JSON.stringify({action: action, ...payload}), {
-                    "User-Agent": "VOXMATE"
-                }, true);
-        } catch (e) {
-            if (this.isFlowControl(e))
-                throw e;
-            console.error("FHTTP", host + fn, e);
-            throw new FHTTPError("Unable to connect to voxmate");
-        }
-
-        if (response.code == 502) {
-            if (!retrying) {
-                await this.delay(1000);
-                return this.fhttp(fn, action, payload, true);
-            } else {
-                throw new FHTTPError(`Error FHTTP response code to ${fn}.${action}() => ${response.code}`);
-            }
-        }
-
-        if (this.isSimulator) {
-            try {
-                const data = JSON.parse(response.content!);
-                if (data.error) {
-                    console.error("FHTTP ERROR => ", data.error);
-                }
-            } catch (e) {
-
-            }
-        }
-
-        if (response.isValidJson) {
-            const responseObject = JSON.parse(response.content!) as
-                { "ok": boolean, "error": string, "data": T };
-
-            if (responseObject.ok)
-                return responseObject.data;
-
-            if (responseObject.error) {
-                throw new FHTTPError(responseObject.error);
-            }
-        }
-
-        throw new FHTTPError(`Invalid FHTTP request to ${fn}.${action}()`);
     }
 
     async fillForm<TForm extends IForm>(form: TForm): Promise<FormResponse<TForm>> {
