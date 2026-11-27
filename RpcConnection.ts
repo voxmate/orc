@@ -96,27 +96,19 @@ class RpcConnection implements RpcClient, ISocketPacketHandler {
     private readonly _cancellations: { [requestId: string]: ControllablePromise<boolean> } = {};
 
     private readonly _fault = new ControllablePromise<RpcFault>();
-    private readonly _connected = new ControllablePromise<string>();
+    private readonly _connected = new ControllablePromise<string | null>();
     private readonly _blockingTasks: TaskQueue<RpcTask>;
 
-    /*
-        The one way a fault reaches a caller: every in-flight call races this, so a lost
-        connection wakes them all instead of leaving them to hang on a dead socket.
-     */
-    private readonly _faultRaised: Promise<never> = this._fault.then(fault => {
-        throw new RPCConnectionLost(fault.detail);
-    });
-
     private _requestId = 1;
-    private _socket: SocketConnection;
-    private _readySocket: SocketConnection | null = null;
-    private _closed = false;
+    private readonly _socket: SocketConnection;
+    private _readySent = false;
+    private _terminated: { readonly reason: string } | null = null;
 
     constructor(private readonly owner: Activity, request: RpcConnectRequest) {
-        this._events = {...request.events};
+        this._events = {};
+        for (const channel in request.events)
+            this._events[channel] = [...request.events[channel]];
         this._methods = {...request.methods};
-
-        this._faultRaised.catch(() => undefined);
 
         this._blockingTasks = new TaskQueue<RpcTask>(owner, (task) => this.runTask(task));
         this._blockingTasks.start();
@@ -128,10 +120,35 @@ class RpcConnection implements RpcClient, ISocketPacketHandler {
         return this._fault;
     }
 
+    private terminate(reason: string) {
+        if (this._terminated !== null)
+            return;
+
+        this._terminated = {reason};
+        this._blockingTasks.stop();
+        this._connected.resolve(null);
+
+        const loss = new RPCConnectionLost(reason);
+        for (const requestId of Object.keys(this._requests)) {
+            const pending = this._requests[requestId];
+            delete this._requests[requestId];
+            pending.reject(loss);
+        }
+
+        for (const requestId of Object.keys(this._cancellations)) {
+            const token = this._cancellations[requestId];
+            delete this._cancellations[requestId];
+            token.resolve(true);
+        }
+
+        this._socket.close();
+    }
+
     private raiseFault(kind: "error" | "closed", detail: string) {
-        if (this._fault.settled)
+        if (this._terminated !== null)
             return;
         this._fault.resolve({kind: kind, detail: detail});
+        this.terminate(detail);
     }
 
     // ISocketPacketHandler
@@ -147,7 +164,7 @@ class RpcConnection implements RpcClient, ISocketPacketHandler {
 
     onSocketMessage(message: string) {
 
-        if (this._closed)
+        if (this._terminated !== null || this.owner.ended)
             return;
 
         try {
@@ -177,16 +194,16 @@ class RpcConnection implements RpcClient, ISocketPacketHandler {
 
     private completeRequest(response: IRPCResponse) {
         const pending = this._requests[response.requestId];
+        delete this._requests[response.requestId];
         if (pending)
             pending.resolve(response.data);
-        delete this._requests[response.requestId];
     }
 
     private failRequest(response: IRPCErrorResponse) {
         const pending = this._requests[response.requestId];
+        delete this._requests[response.requestId];
         if (pending)
             pending.reject(response.message);
-        delete this._requests[response.requestId];
     }
 
     private cancelServerRequest(cancellation: IRPCRequestCancellation) {
@@ -244,15 +261,23 @@ class RpcConnection implements RpcClient, ISocketPacketHandler {
     }
 
     private async runTask(task: RpcTask) {
-
-        if (this._closed || this.owner.ended)
-            return;
-
         try {
+            if (this._terminated !== null || this.owner.ended) {
+                if (task.requestId)
+                    this._cancellations[task.requestId]?.resolve(true);
+                return;
+            }
+
             const cancellation = task.requestId ? this._cancellations[task.requestId] : undefined;
+            if (cancellation && cancellation.resolved)
+                return;
+
             const result = task.protocol === "event"
                 ? await (task.handler as RpcEventHandler).run(task.data)
                 : await (task.handler as RpcMethodHandler).run(cancellation as CancellationToken, task.data);
+
+            if (this._terminated !== null || this.owner.ended)
+                return;
 
             if (cancellation && cancellation.resolved)
                 return;
@@ -281,6 +306,11 @@ class RpcConnection implements RpcClient, ISocketPacketHandler {
     }
 
     async call<T = any>(method: string, data: any = null): Promise<T> {
+        if (this._terminated !== null)
+            throw new RPCConnectionLost(this._terminated.reason);
+
+        if (this.owner.ended)
+            await this.owner.haltIfEnded();
 
         const request: IRPCRequest = {
             requestId: (this._requestId++).toString(),
@@ -290,13 +320,22 @@ class RpcConnection implements RpcClient, ISocketPacketHandler {
         };
 
         const pending = new ControllablePromise<T>();
+        pending.catch((): void => undefined);
         this._requests[request.requestId] = pending;
 
-        const response = this.owner.race<T>(pending, this._faultRaised);
+        try {
+            await this.send(request);
+        } catch (e) {
+            delete this._requests[request.requestId];
+            throw e;
+        }
 
-        await this.send(request);
+        if (this.owner.ended) {
+            delete this._requests[request.requestId];
+            await this.owner.haltIfEnded();
+        }
 
-        const result = await response;
+        const result = await this.owner.race<T>(pending);
         await this.owner.haltIfEnded();
         return result;
     }
@@ -313,18 +352,23 @@ class RpcConnection implements RpcClient, ISocketPacketHandler {
     }
 
     async signalReady() {
-        if (this._readySocket === this._socket)
+        if (this._terminated !== null || this._readySent)
             return;
 
-        this._readySocket = this._socket;
+        this._readySent = true;
         await this.send({protocol: "ready"});
     }
 
     // Lifecycle
 
     async awaitConnected(): Promise<void> {
-
-        const opened = await this._socket.openedSuccessfully();
+        let opened: boolean;
+        try {
+            opened = await this._socket.openedSuccessfully();
+        } catch (e) {
+            this.terminate(e instanceof Error ? e.message : String(e));
+            throw e;
+        }
 
         if (this.owner.ended) {
             this.close();
@@ -332,28 +376,40 @@ class RpcConnection implements RpcClient, ISocketPacketHandler {
         }
 
         if (!opened) {
+            if (this._terminated !== null)
+                throw new RPCConnectionLost(this._terminated.reason);
+
             const error = this._socket.latestError;
+            this.terminate(error);
             voxmate.system.telemetry.error("SOCKET ERR", error);
             console.error("SOCKET ERROR", error);
             throw new UnableToConnectSocketError(error);
         }
 
         await this.owner.haltIfEnded();
-        await this._connected;
+
+        const connectionId = await this._connected;
+
+        if (this.owner.ended) {
+            this.close();
+            return;
+        }
+
+        if (this._terminated !== null || connectionId === null)
+            throw new RPCConnectionLost(this._terminated?.reason ?? "Connection closed");
     }
 
     close() {
-        if (this._closed)
-            return;
-        this._closed = true;
-        this._blockingTasks.stop();
-        this._socket.close();
+        this.terminate("Connection closed");
     }
 }
 
 export async function connectRpc(owner: Activity, request: RpcConnectRequest): Promise<RpcClient> {
     const connection = new RpcConnection(owner, request);
-    owner.onEnd(() => connection.close());
+    if (owner.ended)
+        connection.close();
+    else
+        owner.onEnd(() => connection.close());
     await connection.awaitConnected();
     return connection;
 }

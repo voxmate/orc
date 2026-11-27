@@ -97,6 +97,8 @@ import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {Activity, Orchestrator} from "./orc";
 import {TaskQueue} from "./RichActivity";
 import {RPCConnectionLost, RPCSocketActivity, RPCSocketOptions} from "./RPCSocketActivity";
+import {connectRpc} from "./RpcConnection";
+import {ISocketPacketHandler, SocketConnection, SocketError, UnableToConnectSocketError} from "./SocketConnection";
 import {flushMicrotasks} from "./testHelpers";
 
 function attachStubOrchestrator(activity: Activity): void {
@@ -445,5 +447,525 @@ describe("RPCSocketActivity headers and subclass hooks", () => {
         await activity.ready;
         activity.finish.resolve("done");
         expect(await runPromise).toBe("done");
+    });
+});
+
+function createStubOwner(): Activity {
+    const owner = new class extends Activity {
+        protected async run() {
+        }
+    }();
+    attachStubOrchestrator(owner);
+    return owner;
+}
+
+function createPacketHandler() {
+    return {
+        messages: [] as string[],
+        errors: [] as string[],
+        losses: 0,
+        onSocketMessage(message: string) {
+            this.messages.push(message);
+        },
+        onSocketError(error: string) {
+            this.errors.push(error);
+        },
+        onSocketConnectionLoss() {
+            this.losses++;
+        },
+    };
+}
+
+describe("SocketConnection state machine", () => {
+    test("close() during Connecting settles openedSuccessfully() immediately and ignores late Open", async () => {
+        const owner = createStubOwner();
+        const handler = createPacketHandler();
+        const conn = new SocketConnection(owner, {url: "wss://example.test/ws", headers: {}}, handler);
+        const sock = hoisted.sockets[0];
+
+        expect(conn.state).toBe(SocketState.Connecting);
+        expect(conn.isSocketActive).toBe(true);
+        expect(conn.isOpen).toBe(false);
+
+        const openedPromise = conn.openedSuccessfully();
+        conn.close();
+
+        // Must settle immediately to false instead of hanging forever.
+        const outcome = await Promise.race([
+            openedPromise.then(v => ({settled: true, value: v})),
+            flushMicrotasks().then(() => ({settled: false, value: null})),
+        ]);
+        expect(outcome).toEqual({settled: true, value: false});
+        expect(conn.state).toBe(SocketState.Closed);
+        expect(conn.isSocketActive).toBe(false);
+        expect(conn.isOpen).toBe(false);
+        expect(sock.closed).toBe(true);
+
+        // Late Open or TextMessage events after close() are ignored.
+        await sock.callback(
+            {state: SocketState.Open, bufferedAmount: 0, protocol: "", extensions: ""},
+            {kind: SocketEventKind.Open, sequence: 1}
+        );
+        await sock.callback(
+            {state: SocketState.Open, bufferedAmount: 0, protocol: "", extensions: ""},
+            {kind: SocketEventKind.TextMessage, sequence: 2, text: "late"}
+        );
+        expect(conn.state).toBe(SocketState.Closed);
+        expect(conn.isOpen).toBe(false);
+        expect(handler.messages).toEqual([]);
+        expect(handler.losses).toBe(0);
+    });
+
+    test("handles SocketEventKind.Close while Open cleanly and rejects subsequent sendTextMessage", async () => {
+        const owner = createStubOwner();
+        const handler = createPacketHandler();
+        const conn = new SocketConnection(owner, {url: "wss://example.test/ws", headers: {}}, handler);
+        const sock = hoisted.sockets[0];
+
+        await sock.callback(
+            {state: SocketState.Open, bufferedAmount: 0, protocol: "", extensions: ""},
+            {kind: SocketEventKind.Open, sequence: 1}
+        );
+        expect(await conn.openedSuccessfully()).toBe(true);
+        expect(conn.isOpen).toBe(true);
+        expect(conn.state).toBe(SocketState.Open);
+
+        // Direct Close (without preceding Closing) must transition to Closed and notify loss once.
+        await sock.callback(
+            {state: SocketState.Closed, bufferedAmount: 0, protocol: "", extensions: ""},
+            {kind: SocketEventKind.Close, sequence: 2}
+        );
+
+        expect(conn.state).toBe(SocketState.Closed);
+        expect(conn.isOpen).toBe(false);
+        expect(conn.isSocketActive).toBe(false);
+        expect(handler.losses).toBe(1);
+
+        // Sending after Close rejects with SocketError instead of silently dropping.
+        await expect(conn.sendTextMessage("dropped")).rejects.toBeInstanceOf(SocketError);
+        expect(sock.sent).toEqual([]);
+    });
+
+    test("rejects sendTextMessage when Connecting or client-closed without calling sendData", async () => {
+        const owner = createStubOwner();
+        const handler = createPacketHandler();
+        const conn = new SocketConnection(owner, {url: "wss://example.test/ws", headers: {}}, handler);
+        const sock = hoisted.sockets[0];
+
+        await expect(conn.sendTextMessage("too-early")).rejects.toBeInstanceOf(SocketError);
+        expect(sock.sent).toEqual([]);
+
+        conn.close();
+        await expect(conn.sendTextMessage("too-late")).rejects.toBeInstanceOf(SocketError);
+        expect(sock.sent).toEqual([]);
+    });
+
+    test("transitions to Closed on Error while Open and ignores follow-up synthetic Closing", async () => {
+        const owner = createStubOwner();
+        const handler = createPacketHandler();
+        const conn = new SocketConnection(owner, {url: "wss://example.test/ws", headers: {}}, handler);
+        const sock = hoisted.sockets[0];
+
+        await sock.callback(
+            {state: SocketState.Open, bufferedAmount: 0, protocol: "", extensions: ""},
+            {kind: SocketEventKind.Open, sequence: 1}
+        );
+        expect(await conn.openedSuccessfully()).toBe(true);
+
+        await sock.callback(
+            {state: SocketState.Closing, bufferedAmount: 0, protocol: "", extensions: ""},
+            {kind: SocketEventKind.Error, sequence: 2, error: "tls reset"}
+        );
+        // Synthetic Closing emitted by VMSockets after Error must be ignored.
+        await sock.callback(
+            {state: SocketState.Closing, bufferedAmount: 0, protocol: "", extensions: ""},
+            {kind: SocketEventKind.Closing, sequence: 3, error: "tls reset"}
+        );
+
+        expect(conn.state).toBe(SocketState.Closed);
+        expect(conn.isOpen).toBe(false);
+        expect(conn.latestError).toBe("tls reset");
+        expect(handler.errors).toEqual(["tls reset"]);
+        expect(handler.losses).toBe(0);
+    });
+
+    test("handler throw in onSocketMessage transitions to Closed without unhandledRejection", async () => {
+        const owner = createStubOwner();
+        const boom = new Error("handler exploded");
+        let losses = 0;
+        const handler: ISocketPacketHandler = {
+            onSocketMessage() {
+                throw boom;
+            },
+            onSocketError() {
+            },
+            onSocketConnectionLoss() {
+                losses++;
+            },
+        };
+        const conn = new SocketConnection(owner, {url: "wss://example.test/ws", headers: {}}, handler);
+        const sock = hoisted.sockets[0];
+
+        await sock.callback(
+            {state: SocketState.Open, bufferedAmount: 0, protocol: "", extensions: ""},
+            {kind: SocketEventKind.Open, sequence: 1}
+        );
+        expect(await conn.openedSuccessfully()).toBe(true);
+
+        await sock.callback(
+            {state: SocketState.Open, bufferedAmount: 0, protocol: "", extensions: ""},
+            {kind: SocketEventKind.TextMessage, sequence: 2, text: "bad"}
+        );
+
+        expect(conn.state).toBe(SocketState.Closed);
+        expect(conn.isOpen).toBe(false);
+        expect(sock.closed).toBe(true);
+        expect(losses).toBe(1);
+        await expect(conn.sendTextMessage("after-boom")).rejects.toBe(boom);
+    });
+});
+
+describe("RpcConnection terminal teardown", () => {
+    test("owner ending while WS is Connecting settles connectRpc immediately with zero leaked timers", async () => {
+        vi.useFakeTimers();
+
+        const owner = createStubOwner();
+        const connectPromise = connectRpc(owner, {
+            target: {url: "wss://platform.voxmate.com/b/chat@main/ws/chat/r", headers: {}},
+            events: {},
+            methods: {},
+        });
+        const sock = hoisted.sockets[0];
+
+        owner.end(undefined);
+
+        const outcome = await Promise.race([
+            connectPromise.then(() => "settled"),
+            flushMicrotasks().then(() => "hung"),
+        ]);
+        expect(outcome).toBe("settled");
+        expect(sock.closed).toBe(true);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    test("server disconnect between WS Open and RPC init rejects connectRpc with RPCConnectionLost (no hang)", async () => {
+        vi.useFakeTimers();
+
+        const owner = createStubOwner();
+        const connectPromise = connectRpc(owner, {
+            target: {url: "wss://platform.voxmate.com/b/chat@main/ws/chat/r", headers: {}},
+            events: {},
+            methods: {},
+        });
+        const sock = hoisted.sockets[0];
+
+        // WS opens, but server drops the socket (Close) before sending RPC init.
+        await sock.callback(
+            {state: SocketState.Open, bufferedAmount: 0, protocol: "", extensions: ""},
+            {kind: SocketEventKind.Open, sequence: 1}
+        );
+        await flushMicrotasks();
+
+        await sock.callback(
+            {state: SocketState.Closed, bufferedAmount: 0, protocol: "", extensions: ""},
+            {kind: SocketEventKind.Close, sequence: 2}
+        );
+
+        await expect(connectPromise).rejects.toBeInstanceOf(RPCConnectionLost);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    test("owner ending between WS Open and RPC init settles connectRpc cleanly (no hang)", async () => {
+        vi.useFakeTimers();
+
+        const owner = createStubOwner();
+        const connectPromise = connectRpc(owner, {
+            target: {url: "wss://platform.voxmate.com/b/chat@main/ws/chat/r", headers: {}},
+            events: {},
+            methods: {},
+        });
+        const sock = hoisted.sockets[0];
+
+        await sock.callback(
+            {state: SocketState.Open, bufferedAmount: 0, protocol: "", extensions: ""},
+            {kind: SocketEventKind.Open, sequence: 1}
+        );
+        await flushMicrotasks();
+
+        owner.end(undefined);
+
+        const outcome = await Promise.race([
+            connectPromise.then(() => "settled"),
+            flushMicrotasks().then(() => "hung"),
+        ]);
+        expect(outcome).toBe("settled");
+        expect(sock.closed).toBe(true);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    test("connect failure before WS Open stops TaskQueue timers and throws UnableToConnectSocketError", async () => {
+        vi.useFakeTimers();
+
+        const owner = createStubOwner();
+        const connectPromise = connectRpc(owner, {
+            target: {url: "wss://platform.voxmate.com/b/chat@main/ws/chat/r", headers: {}},
+            events: {},
+            methods: {},
+        });
+        const sock = hoisted.sockets[0];
+
+        await sock.callback(
+            {state: SocketState.Closed, bufferedAmount: 0, protocol: "", extensions: ""},
+            {kind: SocketEventKind.Error, sequence: 1, error: "ECONNREFUSED"}
+        );
+
+        await expect(connectPromise).rejects.toBeInstanceOf(UnableToConnectSocketError);
+        expect(vi.getTimerCount()).toBe(0);
+        // Clear expected telemetry error from connect failure before afterEach assertion.
+        expect(hoisted.voxmate.system.telemetry.error).toHaveBeenCalledWith("SOCKET ERR", "ECONNREFUSED");
+        hoisted.voxmate.system.telemetry.error.mockClear();
+    });
+
+    test("close() rejects/clears pending requests, resolves/clears cancellations, and rejects subsequent call() with 0 leaks", async () => {
+        const owner = createStubOwner();
+        const seenTokens: Promise<boolean>[] = [];
+        const handlerStarted = new ControllablePromise<void>();
+        const releaseHandler = new ControllablePromise<void>();
+
+        const connectPromise = connectRpc(owner, {
+            target: {url: "wss://platform.voxmate.com/b/chat@main/ws/chat/r", headers: {}},
+            events: {},
+            methods: {
+                askUser: {
+                    blocking: true,
+                    run: async (cancel) => {
+                        seenTokens.push(cancel);
+                        handlerStarted.resolve();
+                        await Promise.race([cancel, releaseHandler]);
+                        return "answered";
+                    },
+                },
+            },
+        });
+        const sock = hoisted.sockets[0];
+        await emitOpenAndInit(sock);
+        const client = await connectPromise;
+        const internal = client as unknown as {
+            close(): void;
+            _requests: Record<string, unknown>;
+            _cancellations: Record<string, ControllablePromise<boolean>>;
+        };
+
+        // Start two outbound calls and one inbound server RPC (with a queued second inbound RPC).
+        const call1 = client.call("op1");
+        const call2 = client.call("op2");
+        await sock.callback(
+            {state: SocketState.Open, bufferedAmount: 0, protocol: "", extensions: ""},
+            {
+                kind: SocketEventKind.TextMessage,
+                sequence: 3,
+                text: JSON.stringify({protocol: "rpc", requestId: "srv-1", method: "askUser", data: null}),
+            }
+        );
+        await sock.callback(
+            {state: SocketState.Open, bufferedAmount: 0, protocol: "", extensions: ""},
+            {
+                kind: SocketEventKind.TextMessage,
+                sequence: 4,
+                text: JSON.stringify({protocol: "rpc", requestId: "srv-2", method: "askUser", data: null}),
+            }
+        );
+        await handlerStarted;
+        await flushMicrotasks();
+
+        const queuedToken = internal._cancellations["srv-2"];
+        expect(Object.keys(internal._requests)).toHaveLength(2);
+        expect(Object.keys(internal._cancellations)).toHaveLength(2);
+
+        // Close connection directly while owner is still active.
+        internal.close();
+
+        await expect(call1).rejects.toBeInstanceOf(RPCConnectionLost);
+        await expect(call2).rejects.toBeInstanceOf(RPCConnectionLost);
+        expect(await seenTokens[0]).toBe(true);
+        expect(await queuedToken).toBe(true);
+        expect(Object.keys(internal._requests)).toEqual([]);
+        expect(Object.keys(internal._cancellations)).toEqual([]);
+
+        // Post-close call() must reject immediately without inserting into _requests.
+        await expect(client.call("afterClose")).rejects.toBeInstanceOf(RPCConnectionLost);
+        expect(Object.keys(internal._requests)).toEqual([]);
+        expect(Object.keys(internal._cancellations)).toEqual([]);
+    });
+
+    test("raiseFault() via SocketEventKind.Close rejects/clears pending requests, resolves/clears cancellations, and rejects subsequent call() with 0 leaks", async () => {
+        const owner = createStubOwner();
+        const seenTokens: Promise<boolean>[] = [];
+        const handlerStarted = new ControllablePromise<void>();
+        const releaseHandler = new ControllablePromise<void>();
+
+        const connectPromise = connectRpc(owner, {
+            target: {url: "wss://platform.voxmate.com/b/chat@main/ws/chat/r", headers: {}},
+            events: {},
+            methods: {
+                askUser: {
+                    blocking: true,
+                    run: async (cancel) => {
+                        seenTokens.push(cancel);
+                        handlerStarted.resolve();
+                        await Promise.race([cancel, releaseHandler]);
+                        return "answered";
+                    },
+                },
+            },
+        });
+        const sock = hoisted.sockets[0];
+        await emitOpenAndInit(sock);
+        const client = await connectPromise;
+        const internal = client as unknown as {
+            _requests: Record<string, unknown>;
+            _cancellations: Record<string, ControllablePromise<boolean>>;
+        };
+
+        const call1 = client.call("op1");
+        await sock.callback(
+            {state: SocketState.Open, bufferedAmount: 0, protocol: "", extensions: ""},
+            {
+                kind: SocketEventKind.TextMessage,
+                sequence: 3,
+                text: JSON.stringify({protocol: "rpc", requestId: "srv-1", method: "askUser", data: null}),
+            }
+        );
+        await sock.callback(
+            {state: SocketState.Open, bufferedAmount: 0, protocol: "", extensions: ""},
+            {
+                kind: SocketEventKind.TextMessage,
+                sequence: 4,
+                text: JSON.stringify({protocol: "rpc", requestId: "srv-2", method: "askUser", data: null}),
+            }
+        );
+        await handlerStarted;
+        await flushMicrotasks();
+
+        const queuedToken = internal._cancellations["srv-2"];
+
+        // Direct SocketEventKind.Close triggers onSocketConnectionLoss -> raiseFault -> terminate.
+        await sock.callback(
+            {state: SocketState.Closed, bufferedAmount: 0, protocol: "", extensions: ""},
+            {kind: SocketEventKind.Close, sequence: 5}
+        );
+
+        await expect(call1).rejects.toBeInstanceOf(RPCConnectionLost);
+        expect(await client.faulted).toEqual({kind: "closed", detail: "Server closed the connection"});
+        expect(await seenTokens[0]).toBe(true);
+        expect(await queuedToken).toBe(true);
+        expect(Object.keys(internal._requests)).toEqual([]);
+        expect(Object.keys(internal._cancellations)).toEqual([]);
+
+        // Post-fault call() must reject immediately without inserting into _requests.
+        await expect(client.call("afterFault")).rejects.toBeInstanceOf(RPCConnectionLost);
+        expect(Object.keys(internal._requests)).toEqual([]);
+    });
+
+    test("runTask() early-return when owner has ended cleans up _cancellations entry", async () => {
+        const owner = createStubOwner();
+        const firstStarted = new ControllablePromise<void>();
+        const releaseFirst = new ControllablePromise<void>();
+        let secondRan = false;
+
+        const connectPromise = connectRpc(owner, {
+            target: {url: "wss://platform.voxmate.com/b/chat@main/ws/chat/r", headers: {}},
+            events: {},
+            methods: {
+                first: {
+                    blocking: true,
+                    run: async () => {
+                        firstStarted.resolve();
+                        await releaseFirst;
+                        // Synchronously end owner right as the first blocking task finishes so
+                        // TaskQueue immediately pulls the queued second task before onEnd microtasks run.
+                        owner.end(undefined);
+                        return "first-done";
+                    },
+                },
+                second: {
+                    blocking: true,
+                    run: async () => {
+                        secondRan = true;
+                        return "second-done";
+                    },
+                },
+            },
+        });
+        const sock = hoisted.sockets[0];
+        await emitOpenAndInit(sock);
+        const client = await connectPromise;
+        const internal = client as unknown as {
+            _cancellations: Record<string, ControllablePromise<boolean>>;
+        };
+
+        await sock.callback(
+            {state: SocketState.Open, bufferedAmount: 0, protocol: "", extensions: ""},
+            {
+                kind: SocketEventKind.TextMessage,
+                sequence: 3,
+                text: JSON.stringify({protocol: "rpc", requestId: "srv-first", method: "first", data: null}),
+            }
+        );
+        await firstStarted;
+
+        await sock.callback(
+            {state: SocketState.Open, bufferedAmount: 0, protocol: "", extensions: ""},
+            {
+                kind: SocketEventKind.TextMessage,
+                sequence: 4,
+                text: JSON.stringify({protocol: "rpc", requestId: "srv-second", method: "second", data: null}),
+            }
+        );
+        const secondToken = internal._cancellations["srv-second"];
+        expect(secondToken).toBeDefined();
+
+        // Also verify direct runTask early-return cleans up _cancellations even before close() runs.
+        releaseFirst.resolve();
+        await flushMicrotasks();
+
+        expect(secondRan).toBe(false);
+        expect(await secondToken).toBe(true);
+        expect(Object.keys(internal._cancellations)).toEqual([]);
+    });
+
+    test("runTask() early-return deletes _cancellations even if invoked directly while owner.ended is true", async () => {
+        const owner = createStubOwner();
+        const connectPromise = connectRpc(owner, {
+            target: {url: "wss://platform.voxmate.com/b/chat@main/ws/chat/r", headers: {}},
+            events: {},
+            methods: {
+                noop: {
+                    blocking: false,
+                    run: async () => "ok",
+                },
+            },
+        });
+        const sock = hoisted.sockets[0];
+        await emitOpenAndInit(sock);
+        const client = await connectPromise;
+        const internal = client as unknown as {
+            _cancellations: Record<string, ControllablePromise<boolean>>;
+            runTask(task: any): Promise<void>;
+        };
+
+        const token = new ControllablePromise<boolean>();
+        internal._cancellations["req-early"] = token;
+        // Mark owner ended synchronously; invoke runTask before owner.onEnd microtask runs close().
+        owner.end(undefined);
+        await internal.runTask({
+            protocol: "rpc",
+            requestId: "req-early",
+            data: null,
+            handler: {blocking: false, run: async () => "should-not-run"},
+        });
+
+        expect(internal._cancellations["req-early"]).toBeUndefined();
+        expect(await token).toBe(true);
     });
 });
