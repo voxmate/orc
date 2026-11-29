@@ -117,6 +117,7 @@ export class RolodexEntryBuilder {
 
     private condition: ConditionExpression | null = null;
     private hintSound: Sound | undefined = undefined;
+    private _sayId: string | undefined = undefined;
 
     constructor(private readonly rolodex: Rolodex,
                 private readonly ring: Ring,
@@ -141,6 +142,11 @@ export class RolodexEntryBuilder {
 
     showWhen(condition: ConditionExpression): this {
         this.condition = condition;
+        return this;
+    }
+
+    sayId(id: string): this {
+        this._sayId = id;
         return this;
     }
 
@@ -185,7 +191,7 @@ export class RolodexEntryBuilder {
             return;
 
         if (typeof spoken === "string" || typeof spoken === "object")
-            await activity.say(spoken as any, {actor: actor});
+            await activity.say(spoken as any, this._sayId ? {actor: actor, sayId: this._sayId} : {actor: actor});
     }
 }
 

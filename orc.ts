@@ -14,6 +14,7 @@ import {
     IVoxmateSettings,
     RecordingId,
     Sound,
+    SpeechOptionsFor,
     UserInput,
     VoiceInputMode,
     voxmate,
@@ -125,6 +126,26 @@ interface Link {
 export interface IExtendedSpeechOptions extends ISpeechOptions {
     forwardInterrupt?: boolean; // Recycles Interrupts, effectively re-throwing it in the future on same VM.
     stream?: boolean; // Accepted for streaming say; streaming is driven by an AsyncIterable text, not this flag.
+}
+
+export type ExtendedSpeechOptionsFor<T> = SpeechOptionsFor<T, IExtendedSpeechOptions>;
+
+const ORC_SAY_ID_PREFIX = "__orc::";
+
+/**
+ * Qualifies a non-empty `sayId` with the active ORC activity scope (`__orc::<scope>::<sayId>`).
+ * Already-qualified `__orc::...` identifiers are returned verbatim without double-prefixing.
+ */
+export function qualifyOrcSayId(scope: string, sayId?: string): string | undefined {
+    if (typeof sayId !== "string")
+        return undefined;
+    const trimmed = sayId.trim();
+    if (trimmed.length === 0)
+        return undefined;
+    if (trimmed.startsWith(ORC_SAY_ID_PREFIX))
+        return trimmed;
+    const cleanScope = scope.trim().length > 0 ? scope.trim() : "Activity";
+    return `${ORC_SAY_ID_PREFIX}${cleanScope}::${trimmed}`;
 }
 
 // A stream of incrementally-arriving text fragments (e.g. LLM tokens) spoken as clause-buffered
@@ -1328,10 +1349,34 @@ export abstract class Activity<T = any> {
         }
     }
 
-    async say(text: Sayable | TokenStream, options?: IExtendedSpeechOptions): Promise<UserInput | null> {
+    protected getSayScope(): string {
+        const ctor = this.constructor as { sayScope?: unknown; name?: unknown } | undefined;
+        if (typeof ctor?.sayScope === "string" && ctor.sayScope.trim().length > 0)
+            return ctor.sayScope.trim();
+        if (typeof ctor?.name === "string" && ctor.name.trim().length > 0)
+            return ctor.name.trim();
+        return "Activity";
+    }
+
+    private qualifySpeechOptions(options?: IExtendedSpeechOptions): IExtendedSpeechOptions | undefined {
+        if (!options || options.sayId === undefined)
+            return options;
+        const qualified = qualifyOrcSayId(this.getSayScope(), options.sayId);
+        if (qualified === options.sayId)
+            return options;
+        if (qualified === undefined) {
+            const {sayId: _dropped, ...rest} = options;
+            return rest;
+        }
+        return {...options, sayId: qualified};
+    }
+
+    async say<T extends Sayable | TokenStream>(text: T, options?: ExtendedSpeechOptionsFor<T>): Promise<UserInput | null> {
+
+        const qualifiedOptions = this.qualifySpeechOptions(options as IExtendedSpeechOptions | undefined);
 
         if (isTokenStream(text))
-            return this.sayStream(text, options);
+            return this.sayStream(text, qualifiedOptions);
 
         if (this.ended)
             return null;
@@ -1340,7 +1385,7 @@ export abstract class Activity<T = any> {
         let retry = true;
         while (speech == null && retry) {
             try {
-                speech = await this.wrap(voxmate.audio.say(await text, options));
+                speech = await this.wrap(voxmate.audio.say(await text, qualifiedOptions));
             } catch (e) {
                 if (this.isFlowControl(e))
                     throw e;
@@ -1364,7 +1409,7 @@ export abstract class Activity<T = any> {
             await this.orchestrator.handleSpecialUserInput(ui);
             await this.haltIfEnded();
 
-            if (options?.forwardInterrupt && ui) {
+            if (qualifiedOptions?.forwardInterrupt && ui) {
                 this.rejectUI(ui);
                 return null;
             }
@@ -1386,7 +1431,8 @@ export abstract class Activity<T = any> {
         if (this.ended)
             return null;
 
-        const {stream: _stream, forwardInterrupt, ...clauseOptions} = options ?? {};
+        const qualifiedOptions = this.qualifySpeechOptions(options);
+        const {stream: _stream, forwardInterrupt, ...clauseOptions} = qualifiedOptions ?? {};
         const iterator = tokens[Symbol.asyncIterator]();
 
         const ui = await this.asSayGroup(async () => {
@@ -1422,24 +1468,24 @@ export abstract class Activity<T = any> {
         return this.routeInterrupt(ui);
     }
 
-    async sayInfo(text: Sayable, options?: IExtendedSpeechOptions): Promise<UserInput | null> {
-        return await this.say(text, {actor: Actor.Informational, ...options});
+    async sayInfo<T extends Sayable | TokenStream>(text: T, options?: ExtendedSpeechOptionsFor<T>): Promise<UserInput | null> {
+        return await this.say(text, {actor: Actor.Informational, ...(options as any)});
     }
 
-    async sayContent(text: Sayable, options?: IExtendedSpeechOptions) {
-        return await this.say(text, {actor: Actor.Content, ...options});
+    async sayContent<T extends Sayable | TokenStream>(text: T, options?: ExtendedSpeechOptionsFor<T>) {
+        return await this.say(text, {actor: Actor.Content, ...(options as any)});
     }
 
-    async sayDynamicContent(text: Sayable, options?: IExtendedSpeechOptions): Promise<UserInput | null> {
-        return await this.say(text, {actor: Actor.DynamicContent, ...options});
+    async sayDynamicContent<T extends Sayable | TokenStream>(text: T, options?: ExtendedSpeechOptionsFor<T>): Promise<UserInput | null> {
+        return await this.say(text, {actor: Actor.DynamicContent, ...(options as any)});
     }
 
-    async sayDynamicInfo(text: Sayable, options?: IExtendedSpeechOptions): Promise<UserInput | null> {
-        return await this.say(text, {actor: Actor.DynamicInformational, ...options});
+    async sayDynamicInfo<T extends Sayable | TokenStream>(text: T, options?: ExtendedSpeechOptionsFor<T>): Promise<UserInput | null> {
+        return await this.say(text, {actor: Actor.DynamicInformational, ...(options as any)});
     }
 
     // TODO: Remove Say Skipping, prefer SayGroups, or {forwardInterrupt: true} option
-    async saySkipping(text: Sayable, options?: IExtendedSpeechOptions): Promise<UserInput | null> {
+    async saySkipping<T extends Sayable>(text: T, options?: ExtendedSpeechOptionsFor<T>): Promise<UserInput | null> {
 
         {
             const interrupt = this.getInterrupt();

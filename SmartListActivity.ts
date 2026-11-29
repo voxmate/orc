@@ -42,8 +42,11 @@ export abstract class SmartListActivity<T> extends RollActivity<void> {
 
     abstract openItem(item: T): Promise<void>;
 
+    getItemSayId?(_item: T): string | undefined;
+
     async presentItem(item: T) {
-        await this.sayDynamicContent(this.getItemLabel(item));
+        const sayId = this.getItemSayId?.(item);
+        await this.sayDynamicContent(this.getItemLabel(item), sayId ? {sayId} : undefined);
     }
 
     // endregion
