@@ -159,6 +159,11 @@ export class RolodexEntryBuilder {
         return this;
     }
 
+    onDoubleRight(activation: ActivateOptionAction): this {
+        this.declaration.doubleRight = indirect(this.rolodexId, activation);
+        return this;
+    }
+
     goto(): never {
         throw new RolodexGotoToken(this.rolodex.id, this.index);
     }

@@ -16,6 +16,7 @@ export interface IItem {
 export interface IActivityDeclaration {
     run: ActivityThunk;
     expand?: ActivityThunk;
+    doubleRight?: ActivityThunk;
     item?: any;
 }
 
@@ -467,7 +468,12 @@ export class PickVisitActivity extends PickOneActivity<IActivityDeclaration> {
         return await this.pickloop(this.items, this.config, async (item, by) => {
 
             const expanded = isGesture(by) && by.gesture == Gesture.DoubleTap;
-            const activate = (expanded && item.expand) ? item.expand : item.run;
+            const doubleRight = isGesture(by) && by.gesture == Gesture.DoubleRight;
+            const activate = (doubleRight && item.doubleRight)
+                ? item.doubleRight
+                : (expanded && item.expand)
+                    ? item.expand
+                    : item.run;
 
             return await this.exec(activate());
         }, !!this.options.implicitVisit);

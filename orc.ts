@@ -108,10 +108,28 @@ const DENIED_ACTIONS: IDict<string> = {
     "ai": "use the assistant",
     "calls": "make phone calls",
     "contacts": "read your contacts",
+    "browser": "use the built-in browser",
+    "secret": "use your saved secret",
 };
 
+export function isSecretPermissionDenied(e: any): boolean {
+    if (!isPermissionDenied(e)) return false;
+    return typeof e.permission === "string" && (e.permission === "secret" || e.permission.startsWith("secret:"));
+}
+
 export function permissionDeniedSentence(e: PermissionDenial): string {
-    const action = (e.permission && DENIED_ACTIONS[e.permission]) || "do that";
+    let action: string;
+    if (e.permission && e.permission.startsWith("secret:")) {
+        const rest = e.permission.slice("secret:".length);
+        const [secretName, host] = rest.split("@");
+        action = host && secretName
+            ? `use your ${secretName} secret for ${host}`
+            : secretName
+                ? `use your ${secretName} secret`
+                : "use your saved secret";
+    } else {
+        action = (e.permission && DENIED_ACTIONS[e.permission]) || "do that";
+    }
     const manifestName = voxmate.system.reflection.getVoxletManifest().name;
     const subject = manifestName && manifestName.trim().length > 0 ? manifestName.trim() : "This app";
     return `${subject} can't ${action} because you didn't allow it.`;
