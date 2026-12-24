@@ -8,7 +8,10 @@
   "files": [
     "*.ts",
     "navigation/",
+    "spatial/",
     "!*.test.ts",
+    "!spatial/*.test.ts",
+    "!spatial/fakeWorld.ts",
     "!vitest.config.ts"
   ],
   "exports": {

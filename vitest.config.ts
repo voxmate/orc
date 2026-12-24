@@ -14,7 +14,7 @@ export default defineConfig({
         }
     },
     test: {
-        include: ["*.test.ts"],
+        include: ["*.test.ts", "spatial/**/*.test.ts"],
         setupFiles: ["./testSetup.ts"]
     }
 });
