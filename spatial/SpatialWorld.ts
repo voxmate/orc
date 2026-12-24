@@ -269,6 +269,7 @@ export class SpatialWorld implements IStage, ISceneHost {
         const {x, y, facing = 0} = this.map.mark(at);
         this.passing.delete(villager);
         voxmate.world.setObject(villager, {x, y, facing});
+        this.emit({type: "villager_arrived", villager, mark: at});
     }
 
     // An open door makes no sound when somebody walks through.
@@ -381,14 +382,17 @@ export class SpatialWorld implements IStage, ISceneHost {
                 voxmate.world.pauseObject(id);
     }
 
-    private async sendTo(villager: string, {facing}: IMarkSpec, points: IWorldPoint[]): Promise<void> {
+    private async sendTo(villager: string, {id, facing}: IMarkSpec, points: IWorldPoint[]): Promise<void> {
         const speed = this.tuning.villagerSpeed;
         const end = await this.travel(villager, () => voxmate.world.moveObject(villager, points, {speed}));
         if (!end)
             return;
         this.closeBehind(villager);
-        if (end.reason === "arrived" && facing !== undefined)
+        if (end.reason !== "arrived")
+            return;
+        if (facing !== undefined)
             voxmate.world.setObject(villager, {facing});
+        this.emit({type: "villager_arrived", villager, mark: id});
     }
 
     private motionChanged(object: string) {

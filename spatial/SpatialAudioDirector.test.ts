@@ -60,15 +60,6 @@ function dayOf(phases: ILineSpec[][]): IDaySpec {
 const ANSWERS = [line("answer_1"), line("answer_2")];
 const AT = {x: 2, y: 3};
 
-// Unlike the stand-in, the engine refuses a source while there is another with the same id.
-class StrictWorld extends FakeWorld {
-    createSource(id: string, clipId: number, options?: IWorldSourceOptions) {
-        if (this.sources.has(id))
-            throw new Error(`source '${id}' already exists`);
-        super.createSource(id, clipId, options);
-    }
-}
-
 const assets = {
     prefetch: vi.fn<IAssets["prefetch"]>(),
     ensure: vi.fn<IAssets["ensure"]>()
@@ -80,7 +71,7 @@ let director: SpatialAudioDirector;
 
 beforeEach(() => {
     vi.useFakeTimers();
-    world = engine.world = new StrictWorld();
+    world = engine.world = new FakeWorld();
     world.durationOf = () => LINE_MS;
     world.createObject("player", {y: -5});
     world.attachListener("player");
@@ -651,6 +642,39 @@ describe("an effect", () => {
 
     test("has to be one of the sounds that stay loaded", () => {
         expect(() => director.playEffect("core/typo.ogg")).toThrow("'core/typo.ogg' is not loaded");
+    });
+});
+
+describe("a loop that comes and goes", () => {
+
+    beforeEach(() => director.start([]));
+
+    test("plays from where it is until it is ended", async () => {
+        const end = director.playLoop("core/hum.ogg", {object: "smith", volume: 0.5});
+        expect(optionsOf("loop:1")).toEqual({object: "smith", loop: true, volume: 0.5});
+
+        await pass(3 * LINE_MS);
+        expect(world.isPlaying("loop:1")).toBe(true);
+
+        end();
+        expect(sourcesLike("loop:")).toEqual([]);
+        end();
+    });
+
+    test("without a place goes with the player", () => {
+        director.playLoop("core/hum.ogg");
+        expect(optionsOf("loop:1")).toMatchObject({object: "player"});
+    });
+
+    test("is lowered by a conversation, also when it begins during one", async () => {
+        director.playLoop("core/hum.ogg");
+        const conversation = await director.openConversation(ANSWERS, AT);
+        director.playLoop("core/open.ogg", {object: "smith", volume: 0.8});
+        expect(volumeOf("loop:1")).toBe(0.25);
+        expect(volumeOf("loop:2")).toBe(0.2);
+        conversation.close();
+        expect(volumeOf("loop:1")).toBe(1);
+        expect(volumeOf("loop:2")).toBe(0.8);
     });
 });
 

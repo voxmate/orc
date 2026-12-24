@@ -48,9 +48,7 @@ export interface IConversation {
 }
 
 // A point can say how far it is heard, so a landmark can be passed as it is.
-export type SoundPlace =
-    | { object: string }
-    | IWorldPoint & Pick<IWorldSourceOptions, "volume" | "refDistance" | "maxDistance">;
+export type SoundPlace = ({ object: string } | IWorldPoint) & Pick<IWorldSourceOptions, "volume" | "refDistance" | "maxDistance">;
 
 type Playing = { clipId: number };
 
@@ -253,6 +251,16 @@ export class SpatialAudioDirector {
         this.shelf.clear(); // which ends every sound, as each of them plays one of these clips
     }
 
+    // A loop that is not always there, such as the hammer of a smith at work. Ends with the returned function.
+    playLoop(sound: string, at?: SoundPlace): DeregisterFunction {
+        const source = `loop:${++this.effects}`;
+        const place = at ? sourceAt(at) : {object: PLAYER};
+        const {volume = 1} = place;
+        this.play(source, sound, {...place, loop: true, volume: volume * this.ambienceLevel});
+        this.ambience.set(source, volume);
+        return () => this.remove(source);
+    }
+
     private startLandmark(landmark: ILandmarkSpec) {
         const {id, sound, volume = 1} = landmark;
         const source = `landmark:${id}`;
@@ -307,10 +315,9 @@ function linesOf({scenes}: IPhaseSpec): ILineSpec[] {
 
 // Nothing but these, because the engine refuses options it does not know, and a landmark has more to it.
 function sourceAt(place: SoundPlace): IWorldSourceOptions {
-    if ("object" in place)
-        return {object: place.object};
-    const {x, y, volume, refDistance, maxDistance} = place;
-    return {x, y, volume, refDistance, maxDistance};
+    const {volume, refDistance, maxDistance} = place;
+    const range = {volume, refDistance, maxDistance};
+    return "object" in place ? {object: place.object, ...range} : {x: place.x, y: place.y, ...range};
 }
 
 // Can be held any number of times at once. `change` hears of the first hold and of the end of the last.

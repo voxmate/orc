@@ -176,6 +176,7 @@ export type SpatialEvent =
     | { type: "left_room", place: string, name: string }
     | { type: "stopped" }                                  // the player stands still again
     | { type: "villager_walks", villager: string }         // sets off
+    | { type: "villager_arrived", villager: string, mark: string } // on foot, or because a phase begins there
     | { type: "door_changed", door: string, open: boolean }
     | { type: "phase_started", phase: string, index: number, day: number }
     | { type: "phase_waiting" }                            // its sounds are not there yet

@@ -221,6 +221,7 @@ describe("people walking", () => {
 
         await pass(11_800);
         expect(eventsOf("villager_walks")).toEqual([{type: "villager_walks", villager: "marta"}]);
+        expect(eventsOf("villager_arrived").pop()).toEqual({type: "villager_arrived", villager: "marta", mark: "green"});
     });
 
     test("a villager keeps the direction they came in at a mark that names none", async () => {
