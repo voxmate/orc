@@ -573,11 +573,8 @@ export abstract class RollActivity<T = any> extends Activity<T> {
         return this.managingActivity === this;
     }
 
-    async playYoutubeVideo(videoId: string) {
-        return this.goto("youtube", {
-            type: "play-video",
-            videoId: videoId
-        });
+    async playYoutubeVideo(_videoId: string): Promise<void> {
+        await this.sayDynamicInfo("Voxmate can't play YouTube videos right now.");
     }
 
     async getTextEntities(text: string): Promise<Entity[]> {
