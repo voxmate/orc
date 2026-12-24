@@ -7,7 +7,7 @@ import voxmate, {
     WorldEvent
 } from "@voxmate/voxmate";
 import {removeArrayElement} from "@voxmate/voxmate/utility/array";
-import {nearestOn, pointAhead} from "./bearings";
+import {nearestOn} from "./bearings";
 import {Hearing} from "./Hearing";
 import {PLAYER} from "./player";
 import {RouteFinder} from "./RouteFinder";
@@ -86,6 +86,7 @@ export class SpatialWorld implements IStage, ISceneHost {
     private bumped = false;                                                // since the player last set off
     private playerVisible: boolean;
 
+    private bellIsDue = true;
     private readonly scenes = new Map<ScenePlayer, Promise<void>>();
     private loadedAhead: number | null = null; // the phase whose sounds are there before it begins
     private retry: () => void = () => undefined;
@@ -119,8 +120,9 @@ export class SpatialWorld implements IStage, ISceneHost {
 
     // region For the game
 
-    // Resolves when the first phase has begun.
-    async start(phase: number = 0, day: number = 1): Promise<void> {
+    // Resolves when the first phase has begun. The game can leave out its bell, if it has let one ring already.
+    async start(phase: number = 0, day: number = 1, {bell = true}: { bell?: boolean } = {}): Promise<void> {
+        this.bellIsDue = bell;
         this.cleanup.push(
             voxmate.world.watch(event => this.onEngineEvent(event)),
             this.map.onDoorChange((door, open) => this.onDoorChange(door, open)));
@@ -307,7 +309,9 @@ export class SpatialWorld implements IStage, ISceneHost {
 
     phaseStarted(index: number, day: number): void {
         const {day: {phases}, sounds, map} = this.options;
-        this.director.playEffect(sounds.bell, map.landmarks.find(({id}) => id === sounds.bellLandmark));
+        if (this.bellIsDue)
+            this.director.playEffect(sounds.bell, map.landmarks.find(({id}) => id === sounds.bellLandmark));
+        this.bellIsDue = true;
         this.emit({type: "phase_started", phase: phases[index].id, index, day});
         this.loadAhead((index + 1) % phases.length);
     }
@@ -401,15 +405,11 @@ export class SpatialWorld implements IStage, ISceneHost {
     }
 
     // Steps are heard of everyone who walks and can be seen, and sound like the floor under them.
-    private updateSteps(object: string) {
-        if (!this.isWalking(object) || (object === PLAYER && !this.playerVisible)) {
+    private updateSteps(object: string, floor: string = this.map.floorAt(objectCalled(object))) {
+        if (this.isWalking(object) && (object !== PLAYER || this.playerVisible))
+            this.director.startFootsteps(object, floor);
+        else
             this.director.stopFootsteps(object);
-            return;
-        }
-        // The engine tells of a new floor while they are on its very edge, where rounding decides which
-        // side they are on. A millimeter further it does not.
-        const pose = objectCalled(object);
-        this.director.startFootsteps(object, this.map.floorAt(pointAhead(pose, pose.facing, 0.001)));
     }
 
     private closeBehind(villager: string) {
@@ -436,7 +436,8 @@ export class SpatialWorld implements IStage, ISceneHost {
         }
 
         const {type, object, area} = event;
-        this.updateSteps(object);
+        if (this.map.place(area))
+            this.updateSteps(object, this.map.floorAcross(objectCalled(object), type, area));
         if (object === PLAYER)
             this.onPlayerCrossed(type, area);
         else if (type === "leave" && area === DOORSTEP + this.passing.get(object))

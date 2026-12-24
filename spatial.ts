@@ -12,6 +12,7 @@ export {ExploratoryPlaneUx} from "./spatial/ExploratoryPlaneUx";
 export {SwipeTurnUx} from "./spatial/SwipeTurnUx";
 
 export {engineAssets, engineSynthesize} from "./spatial/engine";
+export {PLAYER} from "./spatial/player";
 export type {IConversation, SoundPlace, SpatialAudioDirector, VoiceMode} from "./spatial/SpatialAudioDirector";
 
 // For checking a map and a day without playing them.

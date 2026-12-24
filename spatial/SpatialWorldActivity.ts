@@ -7,7 +7,7 @@ import {IInteractable, ISpatialUxDriver, ITimers, LoadFailure, SpatialEvent} fro
 
 const SHARED_HELP = [
     "Swipe up with two fingers to hear where you are.",
-    "Swipe down with two fingers to open the menu. There you find the journal, settings, this help and the way out. " +
+    "Swipe down with two fingers to open the menu. There you find the journal, settings, help and the way out. " +
     "Everybody waits while it is open."
 ];
 
@@ -15,10 +15,6 @@ const FAILURES: { [reason in LoadFailure]: string } = {
     offline: "The story has to wait, because there is no internet connection.",
     unavailable: "The story has to wait, because its sounds could not be loaded."
 };
-
-// What the menu closes with when there is something to do once the world runs again.
-const RETRY = Symbol("retry");
-const WAIT = Symbol("wait for the next bell");
 
 // A shorter wait needs no words.
 const PATIENCE_MS = 1000;
@@ -84,7 +80,8 @@ export abstract class SpatialWorldActivity<T = any> extends RollActivity<T> {
     protected onWorldEvent(_event: SpatialEvent): void | Promise<void> {
     }
 
-    // Between the journal and the settings. An entry that returns something closes the menu.
+    // Between the journal and the settings. An entry that returns a function closes the menu, and the function
+    // runs as soon as the world does.
     protected addMenuEntries(_menu: Rolodex): void {
     }
 
@@ -113,6 +110,7 @@ export abstract class SpatialWorldActivity<T = any> extends RollActivity<T> {
             for (const restore of undo.reverse())
                 restore();
             this.reportFailure();
+            this.mentionLoading();
         }
     }
 
@@ -123,8 +121,13 @@ export abstract class SpatialWorldActivity<T = any> extends RollActivity<T> {
             this.input(ui);
     }
 
+    // How to get around, for the help and for a game that begins by explaining it.
+    protected get controls(): string[] {
+        return [...this.current.help, ...SHARED_HELP];
+    }
+
     override async invokeHelp(): Promise<void> {
-        await this.readLong([...this.worldHelp(), ...this.current.help, ...SHARED_HELP], {title: "Help"});
+        await this.readLong([...this.worldHelp(), ...this.controls], {title: "Help"});
     }
 
     // ORC calls invokeHelp() in a scope of its own. When that scope closes, it takes every map and compass
@@ -145,6 +148,7 @@ export abstract class SpatialWorldActivity<T = any> extends RollActivity<T> {
             // or a menu that the touch map or the world has opened meanwhile.
             this.tapInput(() => this.asides === 0, ui => void this.launch(() => this.onInput(ui)));
 
+            this.mentionLoading();
             // The player can leave before the story has loaded.
             await this.race<any>(this.begin(), this.endPromise);
             await this.race(this.endPromise);
@@ -197,11 +201,19 @@ export abstract class SpatialWorldActivity<T = any> extends RollActivity<T> {
             this.reportFailure();
         } else if (event.type === "phase_waiting" && this.story !== "failed") { // which can be quicker
             this.story = "loading";
-            this.cancelNotice = this.setOwnTimeout(async () => {
-                if (this.asides === 0)
-                    await this.remark("The story is loading.");
-            }, PATIENCE_MS);
+            this.mentionLoading();
         }
+    }
+
+    // Again after whatever was open has closed, because until then nothing told the player that there is a wait.
+    private mentionLoading() {
+        this.cancelNotice();
+        if (this.story !== "loading")
+            return;
+        this.cancelNotice = this.setOwnTimeout(async () => {
+            if (this.asides === 0)
+                await this.remark("The story is loading.");
+        }, PATIENCE_MS);
     }
 
     // One at a time, because the game may need a moment before it opens a conversation.
@@ -217,19 +229,19 @@ export abstract class SpatialWorldActivity<T = any> extends RollActivity<T> {
     }
 
     private async openMenu(): Promise<void> {
-        const choice = await this.aside(() => this.showMenu(), {ducked: true});
-        if (choice === RETRY)
-            this.retry();
-        else if (choice === WAIT)
-            await this.world.waitForBell();
+        const next = await this.aside(() => this.showMenu(), {ducked: true});
+        if (typeof next === "function")
+            await next();
     }
 
     private showMenu(): Promise<unknown> {
         const menu = this.roll().setTitle("Menu");
 
-        menu.add("Try loading the story again", async () => RETRY).showWhen(async () => this.story === "failed");
+        menu.add("Try loading the story again", async () => () => this.retry())
+            .showWhen(async () => this.story === "failed");
         menu.add("Journal", () => this.openJournal());
-        menu.add("Wait for the next bell", async () => WAIT).showWhen(async () => this.story === "running");
+        menu.add("Wait for the next bell", async () => () => this.world.waitForBell())
+            .showWhen(async () => this.story === "running");
         this.addMenuEntries(menu);
         menu.add("Settings", () => this.openSettings());
         menu.add("Help", () => this.invokeHelp());
@@ -261,6 +273,7 @@ export abstract class SpatialWorldActivity<T = any> extends RollActivity<T> {
     private retry() {
         this.story = "loading";
         this.unreported = null;
+        this.mentionLoading();
         this.world.retryPhase();
     }
 

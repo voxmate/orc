@@ -152,9 +152,24 @@ export class ScheduleRunner {
         if (attempt !== this.attempt)
             return;
 
-        this.opening = null;
         this.releaseClock();
+        // The bell must not ring over an introduction or a menu.
+        while (this.clock.held)
+            await this.clockChange();
+        if (attempt !== this.attempt)
+            return;
+
+        this.opening = null;
         this.begin(phase, day, at);
+    }
+
+    private clockChange(): Promise<void> {
+        return new Promise<void>(resolve => {
+            const unwatch = this.clock.onChange(() => {
+                unwatch();
+                resolve();
+            });
+        });
     }
 
     private begin(phase: number, day: number, at: number) {

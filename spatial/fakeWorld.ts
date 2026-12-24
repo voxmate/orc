@@ -10,10 +10,12 @@ import {
     WorldEvent,
     WorldMaterial
 } from "@voxmate/voxmate";
+import {crossingOf, isInside, lineBetween} from "./geometry";
+import {Segment} from "./types";
 
 // A stand-in for `voxmate.world` that records every call and follows vitest's fake clock. Walls muffle
-// but do not stop anyone, and nobody enters an area by walking: a test says so with `emit`, or ends a
-// walk with `finishWalk`.
+// but do not stop anyone, and nobody enters an area by walking, only when they are placed in it: a test
+// says so with `emit`, or ends a walk with `finishWalk`.
 
 type Call = { name: string, args: any[] };
 
@@ -21,6 +23,7 @@ type Move = {
     path: IWorldPoint[];
     speed: number;
     keepFacing: boolean;
+    turned?: { leg: number, facing: number }; // by setObject, until the way itself turns
     startedAt: number;
     timer?: ReturnType<typeof setTimeout>;
     resolve: (result: IWorldMoveResult) => void;
@@ -44,18 +47,11 @@ const TRANSMISSION: { [material in WorldMaterial]: number } = {
     curtain: 0.78, glass: 0.55, wood: 0.45, brick: 0.2, concrete: 0.12
 };
 
-function crosses(from: IWorldPoint, to: IWorldPoint, [x1, y1, x2, y2]: number[]): boolean {
-    const side = (ax: number, ay: number, bx: number, by: number, px: number, py: number) =>
-        Math.sign((bx - ax) * (py - ay) - (by - ay) * (px - ax));
-    return side(x1, y1, x2, y2, from.x, from.y) !== side(x1, y1, x2, y2, to.x, to.y)
-        && side(from.x, from.y, to.x, to.y, x1, y1) !== side(from.x, from.y, to.x, to.y, x2, y2);
-}
-
 export class FakeWorld {
 
     readonly calls: Call[] = [];
-    readonly walls = new Map<string, { line: number[], material: WorldMaterial, enabled: boolean, solid: boolean }>();
-    readonly areas = new Map<string, any>();
+    readonly walls = new Map<string, { line: Segment, material: WorldMaterial, enabled: boolean, solid: boolean }>();
+    readonly areas = new Map<string, { corners: IWorldPoint[] }>();
     readonly objects = new Map<string, FakeObject>();
     readonly sources = new Map<string, FakeSource>();
     readonly clips = new Map<number, { asset: string, durationMs: number }>();
@@ -154,8 +150,8 @@ export class FakeWorld {
         return this.walls.delete(id);
     }
 
-    setRoomZone(id: string, x1: number, y1: number, x2: number, y2: number, options: any = {}) {
-        this.areas.set(id, {rect: [x1, y1, x2, y2], ...options});
+    setRoomZone(id: string, x1: number, y1: number, x2: number, y2: number) {
+        this.areas.set(id, {corners: [{x: x1, y: y1}, {x: x2, y: y1}, {x: x2, y: y2}, {x: x1, y: y2}]});
     }
 
     setArea(id: string, corners: IWorldPoint[]) {
@@ -180,18 +176,23 @@ export class FakeWorld {
     createObject(id: string, options: any = {}) {
         if (this.objects.has(id))
             throw new Error(`object '${id}' exists already`);
+        const at = {x: options.x ?? 0, y: options.y ?? 0};
         this.objects.set(id, {
-            x: options.x ?? 0, y: options.y ?? 0, facing: options.facing ?? 0,
-            solid: options.solid ?? true, pausedAt: null, move: null
+            ...at, facing: options.facing ?? 0, solid: options.solid ?? true, pausedAt: null, move: null
         });
+        this.tellOfAreas(id, () => false, at);
     }
 
     setObject(id: string, to: { x?: number, y?: number, facing?: number }) {
         const object = this.objects.get(id)!;
-        if (to.x !== undefined || to.y !== undefined) {
+        const {move} = object;
+        const before = this.positionOf(object);
+        if (to.x !== undefined || to.y !== undefined)
             this.endMove(object, {reason: "stopped"});
-        }
+        else if (move && to.facing !== undefined)
+            move.turned = {leg: this.whereOn(object, move).leg, facing: to.facing};
         Object.assign(object, to);
+        this.tellOfAreas(id, area => isInside(before, area), {...before, ...to});
     }
 
     moveObject(id: string, path: IWorldPoint[], options: any): Promise<IWorldMoveResult> {
@@ -346,9 +347,7 @@ export class FakeWorld {
             loudness = 0;
         else if (distance > maxDistance * 0.8)
             loudness *= 0.5 + 0.5 * Math.cos(Math.PI * (distance - maxDistance * 0.8) / (maxDistance * 0.2));
-        for (const wall of this.walls.values())
-            if (wall.enabled && crosses(ear, at, wall.line))
-                loudness *= TRANSMISSION[wall.material];
+        loudness *= this.muffling(ear, at);
 
         const bearing = (Math.atan2(at.x - ear.x, at.y - ear.y) * 180 / Math.PI + 360) % 360;
         return {distance, bearing, loudness};
@@ -380,26 +379,52 @@ export class FakeWorld {
                 fn(source);
     }
 
+    // The engine sends these a turn later.
+    private tellOfAreas(object: string, wasInside: (area: IWorldPoint[]) => boolean, at: IWorldPoint) {
+        this.areas.forEach(({corners}, area) => {
+            const isNow = isInside(at, corners);
+            if (isNow !== wasInside(corners))
+                Promise.resolve().then(() => this.emit({type: isNow ? "enter" : "leave", object, area}));
+        });
+    }
+
+    // Where walls share a corner on the way, only the one that muffles most counts.
+    private muffling(from: IWorldPoint, to: IWorldPoint): number {
+        const transmissions = new Map<string, number>();
+        for (const {line, material, enabled} of this.walls.values()) {
+            const crossing = enabled ? crossingOf(lineBetween(from, to), line) : null;
+            if (crossing === null)
+                continue;
+            const place = crossing.toFixed(6);
+            transmissions.set(place, Math.min(transmissions.get(place) ?? 1, TRANSMISSION[material]));
+        }
+        return [...transmissions.values()].reduce((all, each) => all * each, 1);
+    }
+
     private positionOf(object: FakeObject): { x: number, y: number, facing: number } {
         const {x, y, facing, move} = object;
         if (!move)
             return {x, y, facing};
 
-        let left = ((object.pausedAt ?? Date.now()) - move.startedAt) / 1000 * move.speed;
-        for (let i = 1; i < move.path.length; ++i) {
-            const [from, to] = [move.path[i - 1], move.path[i]];
-            const step = Math.hypot(to.x - from.x, to.y - from.y);
-            if (left < step || i === move.path.length - 1) {
-                const along = step === 0 ? 1 : Math.min(left / step, 1);
-                return {
-                    x: from.x + (to.x - from.x) * along,
-                    y: from.y + (to.y - from.y) * along,
-                    facing: move.keepFacing ? facing : (Math.atan2(to.x - from.x, to.y - from.y) * 180 / Math.PI + 360) % 360
-                };
-            }
-            left -= step;
+        const {leg, along} = this.whereOn(object, move);
+        const [from, to] = [move.path[leg - 1], move.path[leg]];
+        const ahead = (Math.atan2(to.x - from.x, to.y - from.y) * 180 / Math.PI + 360) % 360;
+        return {
+            x: from.x + (to.x - from.x) * along,
+            y: from.y + (to.y - from.y) * along,
+            facing: move.keepFacing ? facing : move.turned?.leg === leg ? move.turned.facing : ahead
+        };
+    }
+
+    // The leg ends at the point with this index.
+    private whereOn({pausedAt}: FakeObject, {path, speed, startedAt}: Move): { leg: number, along: number } {
+        let left = ((pausedAt ?? Date.now()) - startedAt) / 1000 * speed;
+        for (let leg = 1; ; ++leg) {
+            const length = Math.hypot(path[leg].x - path[leg - 1].x, path[leg].y - path[leg - 1].y);
+            if (left < length || leg === path.length - 1)
+                return {leg, along: length === 0 ? 1 : Math.min(left / length, 1)};
+            left -= length;
         }
-        return {x, y, facing};
     }
 
     private startMove(object: FakeObject, move: Pick<Move, "path" | "speed" | "keepFacing">, durationMs: number | null): Promise<IWorldMoveResult> {

@@ -521,7 +521,7 @@ describe("the end of a phase", () => {
         expect(stage.take()).toEqual(["10000 marta walks to square", "35000 scene gossip", "90000 bell 1 of day 1"]);
     });
 
-    test("a menu opened while the sounds are loading keeps its own hold", async () => {
+    test("a menu opened while the sounds are loading puts off the bell until it closes", async () => {
         const sounds = stage.sounds[1] = new ControllablePromise<void>();
         await begin();
         await pass(90000);
@@ -530,12 +530,12 @@ describe("the end of a phase", () => {
         const release = clock.hold();
         sounds.resolve();
         await pass(10000);
-        expect(stage.take()).toEqual(["90000 bell 1 of day 1"]);
+        expect(stage.take()).toEqual([]);
         expect(clock.now()).toBe(90000);
 
         release();
         await pass(5000);
-        expect(stage.take()).toEqual(["95000 garrick walks to tavern"]);
+        expect(stage.take()).toEqual(["90000 bell 1 of day 1", "95000 garrick walks to tavern"]);
     });
 });
 
@@ -632,23 +632,27 @@ describe("waiting for the bell", () => {
         ]);
     });
 
-    test("it works from a menu, and time runs on once the menu lets go", async () => {
+    test("asked for in a menu, the bell rings when the last one has closed", async () => {
         await begin();
         await pass(20000);
         stage.take();
-        const release = clock.hold();
+        const closeMenu = clock.hold();
+        const closeJournal = clock.hold();
         await pass(1000);
 
-        await runner.waitForBell();
-        expect(stage.take().pop()).toBe("90000 bell 1 of day 1");
+        const bell = runner.waitForBell();
+        await settle();
+        expect(stage.take()).toEqual(["20000 scenes stop", "20000 marta at square", "20000 garrick at forge"]);
+        closeJournal();
         await pass(60000);
         expect(stage.take()).toEqual([]);
         expect(clock.now()).toBe(90000);
         expect(vi.getTimerCount()).toBe(0);
 
-        release();
+        closeMenu();
+        await bell;
         await pass(5000);
-        expect(stage.take()).toEqual(["95000 garrick walks to tavern"]);
+        expect(stage.take()).toEqual(["90000 bell 1 of day 1", "95000 garrick walks to tavern"]);
     });
 
     test("a menu that closes before the sounds are there does not start the clock", async () => {
@@ -721,6 +725,18 @@ describe("stopping", () => {
         await settle();
         expect(stage.take()).toEqual([]);
         expect(vi.getTimerCount()).toBe(0);
+    });
+
+    test("nothing starts when a menu closes after that", async () => {
+        const release = clock.hold();
+        void runner.start();
+        await settle();
+        stage.take();
+
+        runner.stop();
+        release();
+        await pass(100000);
+        expect(stage.take()).toEqual([]);
     });
 
     test("stopping right after starting never holds the clock", async () => {

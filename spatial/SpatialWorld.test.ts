@@ -168,11 +168,26 @@ describe("starting", () => {
         expect(village.villager("marta")).toEqual({x: 5, y: 17, facing: 180, moving: false});
     });
 
+    test("tells which room the player begins in", async () => {
+        build({player: {x: 5, y: 15}});
+        await village.start();
+        expect(eventsOf("entered_room")).toEqual([{type: "entered_room", place: "tavern", name: "Tavern"}]);
+    });
+
     test("lets walls stop the player and nobody else", async () => {
         await village.start();
 
         expect(world.objects.get("player")!.solid).toBe(true);
         expect(world.objects.get("marta")!.solid).toBe(false);
+    });
+
+    test("leaves out only the first bell if the game has let one ring already", async () => {
+        await village.start(0, 2, {bell: false});
+        expect(eventsOf("phase_started")).toEqual([{type: "phase_started", phase: "morning", index: 0, day: 2}]);
+        expect(placesOf("core/bell.ogg")).toEqual([]);
+
+        await village.waitForBell();
+        expect(placesOf("core/bell.ogg")).toHaveLength(1);
     });
 
     test("rings the bell from its tower and tells which phase has begun", async () => {
@@ -290,6 +305,17 @@ describe("people walking", () => {
 
         await pass(5800);
         expect(soundOf("steps:marta")).toBeUndefined();
+    });
+
+    test("a player who steps back over the doorstep is heard on the floor behind them", async () => {
+        await village.start();
+        world.put("player", 4.75, 10.6, 0);
+        village.controller.stepBack();
+        expect(soundOf("steps:player")).toBe("~boot/planks.ogg");
+
+        await pass(200);
+        world.emit({type: "leave", object: "player", area: "tavern"});
+        expect(soundOf("steps:player")).toBe("~boot/grass.ogg");
     });
 
     test("an invisible player makes no steps", async () => {
@@ -540,10 +566,11 @@ describe("pausing", () => {
 
     test("before the start holds everyone who appears", async () => {
         const release = village.pause();
-        await village.start();
+        const started = village.start();
         expect(world.getObjects().every(({paused}) => paused)).toBe(true);
 
         release();
+        await started;
         expect(world.getObjects().some(({paused}) => paused)).toBe(false);
     });
 

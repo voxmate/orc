@@ -1,5 +1,6 @@
 import voxmate, {DeregisterFunction, IWorldPoint} from "@voxmate/voxmate";
 import {removeArrayElement} from "@voxmate/voxmate/utility/array";
+import {pointAhead} from "./bearings";
 import {isInside, lengthOf, shiftLeft} from "./geometry";
 import {IAreaSpec, IDoorSpec, IMarkSpec, IRoomSpec, IWallSpec, IWorldMapSpec, Segment} from "./types";
 
@@ -107,6 +108,15 @@ export class WorldMap {
     floorAt(point: IWorldPoint): string {
         const place = this.places.find(({spec, outline}) => spec.floor !== undefined && isInside(point, outline));
         return place?.spec.floor ?? this.spec.floor;
+    }
+
+    // Under somebody who enters or leaves a place. The engine tells of it while they are on the very edge,
+    // where rounding decides which side they are on. A millimeter off it does not.
+    floorAcross(point: IWorldPoint, crossing: "enter" | "leave", placeId: string): string {
+        const {outline} = this.places.find(({spec}) => spec.id === placeId)!;
+        const across = [45, 135, 225, 315].map(heading => pointAhead(point, heading, 0.001))
+            .find(each => isInside(each, outline) === (crossing === "enter"));
+        return this.floorAt(across ?? point);
     }
 
     // For the ids in enter and leave events. Those of doors are not places.

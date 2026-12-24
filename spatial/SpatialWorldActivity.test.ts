@@ -503,6 +503,18 @@ describe("the menu", () => {
         expect(entries).toEqual(["Journal", "Wait for the next bell", "Change form", "Settings", "Help", "Leave"]);
     });
 
+    test("an entry can do something once it has closed", async () => {
+        let ducking = NaN;
+        plot.entries = menu => void menu.add("Whistle", async () => () => void (ducking = engine.world.ducking));
+        await play();
+        await openMenu();
+
+        await phone.choose("Whistle");
+
+        expect(ducking).toBe(1);
+        expectPlayGoesOn();
+    });
+
     test("the journal opens from it and closes back into it", async () => {
         await play();
         await openMenu();
@@ -634,6 +646,7 @@ describe("whatever is opened over the world", () => {
         await play("touch");
         await pass(20_000);
         expect(phone.spoken).toEqual(["Once upon a time"]);
+        expect(village.events).not.toContainEqual(expect.objectContaining({type: "phase_started"}));
         expect(isPaused()).toBe(true);
         expect(screen.plane).toBe(null);
 
@@ -821,6 +834,27 @@ describe("a story that has to wait for its sounds", () => {
         await settle();
         expect(village.events).toContainEqual({type: "phase_started", phase: "morning", index: 0, day: 1});
         expectPlayGoesOn();
+    });
+
+    test("a wait that goes on after a menu or for the first sounds is told of too", async () => {
+        const arrival = new ControllablePromise<void>();
+        onTheirWay.set("core/water.ogg", arrival);
+        await play();
+        await openMenu();
+        await pass(5000);
+        expect(phone.spoken).toEqual(["Menu"]);
+
+        await phone.swipe(Gesture.Left);
+        await pass(1000);
+        expect(phone.saying).toBe("The story is loading.");
+
+        await phone.hearOut();
+        arrival.resolve();
+        await settle();
+        await openMenu();
+        await phone.swipe(Gesture.Left);
+        await pass(5000);
+        expect(phone.saying).toBe(null);
     });
 
     test("without a connection the player is told so, and can try again", async () => {

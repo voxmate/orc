@@ -187,6 +187,28 @@ describe("where somebody is", () => {
         expect(map.floorAt({x: 15, y: 15})).toBe("grass");
     });
 
+    test("has the floor they walk onto when they cross an edge, whichever way they face", () => {
+        const map = mapWith({
+            rooms: [{...room("west", [0, 0, 5, 5]), floor: "carpet"}, {...room("east", [5, 0, 10, 5]), floor: "wood"}],
+            areas: [{id: "yard", name: "Yard", corners: [[5, 5], [10, 5], [5, 10]], floor: "gravel"}]
+        });
+        const between = {x: 5, y: 2};
+        expect(map.floorAcross(between, "enter", "east")).toBe("wood");
+        expect(map.floorAcross(between, "leave", "east")).toBe("carpet");
+        expect(map.floorAcross(between, "enter", "west")).toBe("carpet");
+        expect(map.floorAcross(between, "leave", "west")).toBe("wood");
+
+        const slanted = {x: 7.3, y: 7.7};
+        expect(map.floorAcross(slanted, "enter", "yard")).toBe("gravel");
+        expect(map.floorAcross(slanted, "leave", "yard")).toBe("grass");
+    });
+
+    test("has the floor under them when they are past the edge already", () => {
+        const map = mapWith();
+        expect(map.floorAcross({x: 7, y: 5}, "enter", "inn")).toBe("wood");
+        expect(map.floorAcross({x: 7, y: 5}, "leave", "inn")).toBe("wood");
+    });
+
     test("is the same room as in the engine on the line between two rooms", () => {
         const map = mapWith({rooms: [room("west", [0, 0, 5, 5]), room("east", [5, 0, 10, 5])], areas: []});
         expect(map.placeAt({x: 5, y: 2})).toMatchObject({id: "east"});
