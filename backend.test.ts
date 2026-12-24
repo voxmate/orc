@@ -2,7 +2,8 @@ import {afterEach, beforeEach, describe, expect, test, vi} from "vitest";
 
 const hoisted = vi.hoisted(() => {
     let manifest = {ident: "github.com/voxmate/voxlets/tictactoe", signature: "sha-1"};
-    const requests: Array<{url: string; method: string; body: string; headers: Record<string, string>}> = [];
+    const requests: Array<{url: string; method: string; body: string; headers: Record<string, string>; safeToRepeat?: boolean}> = [];
+    let rejection: unknown = undefined;
     let nextResponse = {
         ok: true,
         code: 200,
@@ -20,8 +21,10 @@ const hoisted = vi.hoisted(() => {
             requestVoxletUpdateCheck: vi.fn(),
         },
         http: {
-            request: vi.fn(async (url: string, method: string, body: string, headers: Record<string, string>) => {
-                requests.push({url, method, body, headers});
+            request: vi.fn(async (url: string, method: string, body: string, headers: Record<string, string>, options?: {safeToRepeat?: boolean}) => {
+                requests.push({url, method, body, headers, safeToRepeat: options?.safeToRepeat});
+                if (rejection !== undefined)
+                    throw rejection;
                 return nextResponse;
             }),
         },
@@ -36,6 +39,9 @@ const hoisted = vi.hoisted(() => {
         setNextResponse: (next: Partial<typeof nextResponse>) => {
             nextResponse = {...nextResponse, ...next};
         },
+        rejectWith: (next: unknown) => {
+            rejection = next;
+        },
     };
 });
 
@@ -43,6 +49,7 @@ import {
     BackendCallError,
     backendSocketUrl,
     backendUrl,
+    isUnanswered,
     tenantNameOf,
     useBackend,
 } from "./backend";
@@ -50,6 +57,7 @@ import {
 beforeEach(() => {
     hoisted.requests.length = 0;
     hoisted.voxmate.http.request.mockClear();
+    hoisted.rejectWith(undefined);
     hoisted.setManifest({ident: "github.com/voxmate/voxlets/tictactoe", signature: "sha-1"});
     hoisted.setNextResponse({
         ok: true,
@@ -132,5 +140,44 @@ describe("useBackend", () => {
             isValidJson: true,
         });
         await expect(client.ping({n: 2})).rejects.toEqual(new BackendCallError(403, "denied"));
+    });
+
+    abstract class ForumBackend {
+        abstract getFeed(input: {}): Promise<{ok: boolean}>;
+        abstract post(input: {text: string}): Promise<{ok: boolean}>;
+        readonly limit = 10;
+    }
+
+    test("marks only the named reads as safe to repeat", async () => {
+        const forum = useBackend<typeof ForumBackend>({reads: ["getFeed"], branch: "beta"});
+        await forum.getFeed({});
+        await forum.post({text: "hi"});
+        await useBackend<typeof ForumBackend>().getFeed({});
+        expect(hoisted.requests.map(({url, safeToRepeat}) => [url.split("@")[1], safeToRepeat]))
+            .toEqual([["beta", true], ["beta", false], ["main", false]]);
+    });
+
+    test("names only actions the backend has", () => {
+        // @ts-expect-error
+        useBackend<typeof ForumBackend>({reads: ["getFed"]});
+        // @ts-expect-error
+        useBackend<typeof ForumBackend>({reads: ["limit"]});
+        // @ts-expect-error
+        useBackend<typeof ForumBackend>({reads: "getFeed"});
+    });
+
+    test("tells a call without an answer from every other failure", async () => {
+        const forum = useBackend<typeof ForumBackend>();
+        for (const reason of ["timeout", "connection error"]) {
+            hoisted.rejectWith(reason);
+            const failure = await forum.post({text: "hi"}).catch((e: unknown) => e);
+            expect(failure).toEqual(new BackendCallError(0, "no answer from the server"));
+            expect([failure, reason].map(isUnanswered)).toEqual([true, true]);
+        }
+        for (const other of ["cancelled", "invalid url", new Error("timeout"), {name: "PermissionDeniedError"}, new BackendCallError(503, "busy")]) {
+            hoisted.rejectWith(other);
+            await expect(forum.post({text: "hi"})).rejects.toBe(other);
+            expect(isUnanswered(other)).toBe(false);
+        }
     });
 });
