@@ -106,6 +106,7 @@ const DENIED_ACTIONS: IDict<string> = {
     "apps": "open other apps",
     "storage": "use the files on your device",
     "ai": "use the assistant",
+    "voice-actor": "speak in character voices",
     "calls": "make phone calls",
     "contacts": "read your contacts",
     "browser": "use the built-in browser",
