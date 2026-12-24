@@ -30,7 +30,7 @@ export async function uploadRecordingToBlobStore(recordingId: RecordingId, maxSi
 }
 
 export async function getBlobDownloadUrl(blobId: string): Promise<string> {
-    const result = await door<{ downloadUrl?: string, denied?: string }>("authorizeDownload", {blobId: blobId});
+    const result = await door<{ downloadUrl?: string, denied?: string }>("authorizeDownload", {blobId: blobId}, true);
     if (!result.downloadUrl)
         throw new BlobStoreError(result.denied ?? "download not authorized");
     return result.downloadUrl;
@@ -41,10 +41,10 @@ export async function deleteBlobFromStore(blobId: string): Promise<boolean> {
     return result.deleted === true;
 }
 
-async function door<T>(verb: string, payload: object): Promise<T> {
+async function door<T>(verb: string, payload: object, safeToRepeat: boolean = false): Promise<T> {
     const ident = voxmate.system.reflection.getVoxletManifest().ident;
     const response = await voxmate.http.request(
-        USER_DOOR_BASE + verb, "POST", JSON.stringify({ident: ident, ...payload}), {});
+        USER_DOOR_BASE + verb, "POST", JSON.stringify({ident: ident, ...payload}), {}, {safeToRepeat});
     if (response.code < 200 || response.code >= 300 || !response.isValidJson)
         throw new BlobStoreError(`blob store ${verb} failed with status ${response.code}`);
     return JSON.parse(response.content!) as T;

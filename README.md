@@ -7,3 +7,11 @@ Voxlets import this surface as `voxmate/orc/*`; the Voxmate build pipeline resol
 ```
 npm install @voxmate/orc
 ```
+
+## Calling your backend
+
+```ts
+const forum = useBackend<typeof Forum>({reads: ["getFeed", "getThread"]});
+```
+
+When the connection drops during a call named in `reads`, the engine waits for the network and sends it once more. Every other action is sent once: its error satisfies `isUnanswered(e)`, and the server may or may not have carried it out, so say so instead of sending it again.

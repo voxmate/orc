@@ -4,6 +4,8 @@ const PLATFORM_BACKEND_BASE = "https://platform.voxmate.com/b/";
 const PLATFORM_BACKEND_WS_BASE = "wss://platform.voxmate.com/b/";
 const DEFAULT_BRANCH = "main";
 const SHA_HEADER = "x-voxmate-sha";
+const NO_ANSWER_STATUS = 0;
+const NO_ANSWER_REASONS = ["timeout", "connection error"];
 
 let updateCheckRequested = false;
 
@@ -17,14 +19,24 @@ export class BackendCallError extends Error {
     }
 }
 
-export function useBackend<C extends abstract new (...a: any[]) => any>(branch: string = DEFAULT_BRANCH): ClientFor<C> {
+export function isUnanswered(e: unknown): boolean {
+    return e instanceof BackendCallError ? e.status === NO_ANSWER_STATUS : NO_ANSWER_REASONS.includes(String(e));
+}
+
+export type BackendOptions<C extends abstract new (...a: any[]) => any> = {
+    reads?: readonly (keyof ClientFor<C>)[],
+    branch?: string
+};
+
+export function useBackend<C extends abstract new (...a: any[]) => any>(options: BackendOptions<C> = {}): ClientFor<C> {
     const ident = voxmate.system.reflection.getVoxletManifest().ident;
-    const script = `${tenantNameOf(ident)}@${branch}`;
+    const script = `${tenantNameOf(ident)}@${options.branch ?? DEFAULT_BRANCH}`;
+    const reads = new Set<unknown>(options.reads);
     return new Proxy({} as ClientFor<C>, {
         get(_target, action) {
             if (typeof action !== "string")
                 return undefined;
-            return (input: unknown) => dispatch(script, action, input);
+            return (input: unknown) => dispatch(script, action, input, reads.has(action));
         }
     });
 }
@@ -62,13 +74,23 @@ function wsBase(): string {
     return PLATFORM_BACKEND_WS_BASE;
 }
 
-async function dispatch(script: string, action: string, input: unknown): Promise<unknown> {
+async function dispatch(script: string, action: string, input: unknown, safeToRepeat: boolean): Promise<unknown> {
     const envelope = JSON.stringify({action: action, input: input === undefined ? {} : input});
-    const response = await voxmate.http.request(PLATFORM_BACKEND_BASE + script, "POST", envelope, {});
+    const response = await post(PLATFORM_BACKEND_BASE + script, envelope, safeToRepeat);
     detectBackendSkew(response);
     if (response.code >= 200 && response.code < 300)
         return response.isValidJson ? JSON.parse(response.content!) : null;
     throw new BackendCallError(response.code, errorOf(response.content));
+}
+
+async function post(url: string, body: string, safeToRepeat: boolean): Promise<IHttpResult> {
+    try {
+        return await voxmate.http.request(url, "POST", body, {}, {safeToRepeat});
+    } catch (e) {
+        if (isUnanswered(e))
+            throw new BackendCallError(NO_ANSWER_STATUS, "no answer from the server");
+        throw e;
+    }
 }
 
 function detectBackendSkew(response: IHttpResult): void {
