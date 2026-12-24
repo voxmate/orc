@@ -11,15 +11,13 @@ import {ClipShelf, IClipRequest} from "./ClipShelf";
 import {PLAYER} from "./player";
 import {ISpeakingLine} from "./ScenePlayer";
 import {
-    IAssets,
     IDaySpec,
     ILandmarkSpec,
     ILineSpec,
     IPhaseSpec,
     ISoundSpec,
     ITuning,
-    IVillagerSpec,
-    Synthesize
+    IVillagerSpec
 } from "./types";
 import {WorldMap} from "./WorldMap";
 
@@ -37,8 +35,6 @@ export interface IDirectorOptions {
     tuning: ITuning;
     durations: (recording: string) => number;
     extraSounds?: string[];                 // the game's own effects that stay loaded
-    assets: IAssets;
-    synthesize: Synthesize | null;
 }
 
 export interface IConversation {
@@ -74,7 +70,7 @@ export class SpatialAudioDirector {
         this.setAmbienceLevel(ducked ? this.options.tuning.conversationDucking : 1));
 
     constructor(private readonly options: IDirectorOptions) {
-        this.shelf = new ClipShelf(options.assets, clip => this.unload(clip));
+        this.shelf = new ClipShelf(clip => this.unload(clip));
         this.voices = {...options.voices};
         for (const {id, voice} of options.villagers)
             this.voices[id] = voice;
@@ -84,13 +80,13 @@ export class SpatialAudioDirector {
 
     // `prefetch` holds file patterns in story order, for a game that starts in this phase.
     async start(prefetch: string[]): Promise<void> {
-        const {map, sounds, assets, extraSounds = []} = this.options;
+        const {map, sounds, extraSounds = []} = this.options;
         const {footsteps, doorOpen, doorClose, bump, bell} = sounds;
         // The bell may stand on the map like a landmark, but it only rings when a phase begins.
         const landmarks = map.spec.landmarks.filter(({sound}) => sound !== bell);
 
         // Whatever does not arrive ahead of time is fetched when it is needed.
-        assets.prefetch(prefetch).catch(reason => console.warn("Could not fetch sounds ahead of time:", reason));
+        voxmate.assets.prefetch(prefetch).catch(reason => console.warn("Could not fetch sounds ahead of time:", reason));
 
         const staying = [
             ...landmarks.map(({sound}) => sound), ...Object.values(footsteps),
@@ -129,18 +125,16 @@ export class SpatialAudioDirector {
     }
 
     // Leaves a line to its recording when it cannot be made, and all that follow when they could not be either.
-    private liveVoices(): ((line: ILineSpec) => Promise<IWorldClip | null>) | null {
-        const {synthesize} = this.options;
-        if (!synthesize)
-            return null;
-
+    private liveVoices(): (line: ILineSpec) => Promise<IWorldClip | null> {
         let refused = false;
         return async ({text, speaker}) => {
             const voice = this.voices[speaker];
             if (refused || !voice || this.voiceMode === "recorded")
                 return null;
             try {
-                return await synthesize(text, {voice, expressive: true, cacheScope: "shared", deviceFallback: false});
+                return await voxmate.audio.synthesize(text, {
+                    voice, expressive: true, cacheScope: "shared", deviceFallback: false
+                });
             } catch (reason: any) {
                 console.warn("Using the recording of a line:", reason);
                 if (LASTING_REFUSALS.includes(reason) || isPermissionDenied(reason))

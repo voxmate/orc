@@ -35,7 +35,7 @@ import {FakeWorld} from "./fakeWorld";
 import {SpatialWorld} from "./SpatialWorld";
 import {SpatialWorldActivity} from "./SpatialWorldActivity";
 import {SwipeTurnUx} from "./SwipeTurnUx";
-import {IAssets, IDaySpec, IInteractable, ILineSpec, ISoundSpec, IWorldMapSpec, SpatialEvent} from "./types";
+import {IDaySpec, IInteractable, ILineSpec, ISoundSpec, IWorldMapSpec, SpatialEvent} from "./types";
 
 const MAP: IWorldMapSpec = {
     name: "Village", bounds: [-20, -20, 20, 20], floor: "grass",
@@ -87,9 +87,9 @@ let village: Village;
 const onTheirWay = new Map<string, ControllablePromise<void>>();
 const troubles = new Map<string, string>();
 
-const assets: IAssets = {
+engine.assets = {
     prefetch: async () => undefined,
-    ensure: async name => {
+    ensure: async (name: string) => {
         await onTheirWay.get(name);
         if (troubles.has(name))
             throw troubles.get(name);
@@ -107,7 +107,7 @@ class Village extends SpatialWorldActivity {
         super(
             timers => new SpatialWorld({
                 map: MAP, villagers: [{id: "smith", name: "Smith", voice: "cast:man_gruff"}], day: DAY, sounds: SOUNDS,
-                durations: () => 1000, prefetch: () => [], player: {x: 0, y: 0}, timers, assets, synthesize: null
+                durations: () => 1000, prefetch: () => [], player: {x: 0, y: 0}, timers
             }),
             timers => [new SwipeTurnUx(), new CompassWalkUx(timers), new ExploratoryPlaneUx(timers)],
             controls);

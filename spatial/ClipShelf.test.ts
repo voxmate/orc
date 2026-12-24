@@ -10,10 +10,9 @@ import {IWorldClip} from "@voxmate/voxmate";
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {ClipShelf, IClipRequest} from "./ClipShelf";
 import {FakeWorld} from "./fakeWorld";
-import {IAssets} from "./types";
 
 // Files arrive at once, except for those that a test holds back.
-class FakePhone implements IAssets {
+class FakePhone {
 
     readonly asked: string[] = [];
     private readonly held = new Map<string, ControllablePromise<void>>();
@@ -31,9 +30,6 @@ class FakePhone implements IAssets {
     async fail(name: string, reason: string) {
         this.letGo(name).reject(reason);
         await settle();
-    }
-
-    async prefetch() {
     }
 
     ensure(name: string, options?: { loadingSound?: boolean }): Promise<void> {
@@ -55,8 +51,8 @@ let shelf: ClipShelf;
 beforeEach(() => {
     vi.useFakeTimers();
     world = engine.world = new FakeWorld();
-    phone = new FakePhone();
-    shelf = new ClipShelf(phone, ({clipId}) => world.unloadClip(clipId));
+    phone = engine.assets = new FakePhone();
+    shelf = new ClipShelf(({clipId}) => world.unloadClip(clipId));
 });
 
 async function settle() {

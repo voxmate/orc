@@ -6,13 +6,12 @@ const engine = vi.hoisted(() => {
     return voxmate;
 });
 
-import {IWorldClip, IWorldSourceOptions} from "@voxmate/voxmate";
+import {ISynthesizeOptions, IWorldClip, IWorldSourceOptions} from "@voxmate/voxmate";
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {flushMicrotasks} from "../testHelpers";
-import {engineAssets, engineSynthesize} from "./engine";
 import {FakeWorld} from "./fakeWorld";
 import {IDirectorOptions, SpatialAudioDirector, VoiceMode} from "./SpatialAudioDirector";
-import {IAssets, IDaySpec, ILineSpec, ISoundSpec, IWorldMapSpec, Synthesize, TUNING} from "./types";
+import {IDaySpec, ILineSpec, ISoundSpec, IWorldMapSpec, TUNING} from "./types";
 import {WorldMap} from "./WorldMap";
 
 // Two phases fit into the memory together with the sounds that stay, and three do not. Two still fit
@@ -60,11 +59,11 @@ function dayOf(phases: ILineSpec[][]): IDaySpec {
 const ANSWERS = [line("answer_1"), line("answer_2")];
 const AT = {x: 2, y: 3};
 
-const assets = {
-    prefetch: vi.fn<IAssets["prefetch"]>(),
-    ensure: vi.fn<IAssets["ensure"]>()
+const assets = engine.assets = {
+    prefetch: vi.fn<(patterns: string[]) => Promise<void>>(),
+    ensure: vi.fn<(name: string, options?: { loadingSound?: boolean }) => Promise<void>>()
 };
-const synthesize = vi.fn<Synthesize>();
+const synthesize = engine.audio.synthesize = vi.fn<(text: string, options: ISynthesizeOptions) => Promise<IWorldClip>>();
 
 let world: FakeWorld;
 let director: SpatialAudioDirector;
@@ -102,8 +101,6 @@ function direct(options: Partial<IDirectorOptions> = {}): SpatialAudioDirector {
         tuning: TUNING,
         durations: () => LINE_MS,
         extraSounds: ["core/hum.ogg"],
-        assets,
-        synthesize,
         ...options
     });
 }
@@ -384,12 +381,6 @@ describe("live voices", () => {
         await director.openConversation([line("boo", "ghost")], AT);
         expect(synthesize).not.toHaveBeenCalled();
         expect(voicesLoaded()).toEqual(["~voices/boo.ogg"]);
-    });
-
-    test("fall back to the recordings while the engine cannot make them", async () => {
-        direct({synthesize: null}).voiceMode = "live";
-        await director.loadPhase(0);
-        expect(voicesLoaded()).toEqual(recorded(0));
     });
 });
 
@@ -705,30 +696,5 @@ describe("dispose()", () => {
         await pass(0);
         expect(world.sources.size).toBe(0);
         expect(world.loaded).toEqual([]);
-    });
-});
-
-describe("the engine's calls that have no typings yet", () => {
-
-    afterEach(() => {
-        delete engine.assets;
-        delete engine.audio.synthesize;
-    });
-
-    test("are done without while the engine does not have them", async () => {
-        await engineAssets().prefetch(["core/*"]);
-        await engineAssets().ensure("core/bell.ogg", {loadingSound: false});
-        expect(engineSynthesize()).toBeNull();
-    });
-
-    test("are used once it has them", async () => {
-        engine.assets = assets;
-        engine.audio.synthesize = synthesize;
-        await engineAssets().ensure("core/bell.ogg");
-        expect(assets.ensure).toHaveBeenCalledWith("core/bell.ogg");
-
-        const options = {voice: "cast:narrator", expressive: true, cacheScope: "shared", deviceFallback: false} as const;
-        await engineSynthesize()!("Hello", options);
-        expect(synthesize).toHaveBeenCalledWith("Hello", options);
     });
 });

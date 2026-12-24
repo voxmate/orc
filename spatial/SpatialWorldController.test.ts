@@ -55,6 +55,7 @@ const timers: ITimers = {
 beforeEach(async () => {
     vi.useFakeTimers();
     world = engine.world = new FakeWorld();
+    engine.assets = {prefetch: async () => undefined, ensure: async () => undefined};
     village = new SpatialWorld({
         map: MAP,
         villagers: [
@@ -73,9 +74,7 @@ beforeEach(async () => {
         durations: () => 1000,
         prefetch: () => [],
         player: {x: 5, y: -6},
-        timers,
-        assets: {prefetch: async () => undefined, ensure: async () => undefined},
-        synthesize: null
+        timers
     });
     controller = village.controller;
 

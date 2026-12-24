@@ -1,4 +1,4 @@
-import {CastVoice, DeregisterFunction, ISynthesizeOptions, IWorldClip, IWorldPoint, WorldMaterial} from "@voxmate/voxmate";
+import {CastVoice, DeregisterFunction, IWorldPoint, WorldMaterial} from "@voxmate/voxmate";
 
 // Distances are in meters, x grows to the east and y to the north. Headings are degrees clockwise
 // from north. Times are milliseconds.
@@ -272,12 +272,5 @@ export interface ISpatialUxDriver<TInput = any> {
 export interface ITimers {
     setTimeout(fn: () => void, ms: number): DeregisterFunction;
 }
-
-export interface IAssets {
-    prefetch(patterns: string[]): Promise<void>;
-    ensure(name: string, options?: { loadingSound?: boolean }): Promise<void>;
-}
-
-export type Synthesize = (text: string, options: ISynthesizeOptions) => Promise<IWorldClip>;
 
 // endregion

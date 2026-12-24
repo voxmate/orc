@@ -17,17 +17,12 @@ npm install @voxmate/orc
 - Drivers decide how the player moves, and can be changed during play: `SwipeTurnUx`, `CompassWalkUx` and `ExploratoryPlaneUx`, a map to touch.
 
 ```ts
-import {
-    engineAssets, engineSynthesize, ExploratoryPlaneUx, IInteractable, SpatialWorld, SpatialWorldActivity, SwipeTurnUx
-} from "@voxmate/orc/spatial";
+import {ExploratoryPlaneUx, IInteractable, SpatialWorld, SpatialWorldActivity, SwipeTurnUx} from "@voxmate/orc/spatial";
 
 class Village extends SpatialWorldActivity {
     constructor() {
         super(
-            timers => new SpatialWorld({
-                map, villagers, day, sounds, durations, prefetch, player, timers,
-                assets: engineAssets(), synthesize: engineSynthesize()
-            }),
+            timers => new SpatialWorld({map, villagers, day, sounds, durations, prefetch, player, timers}),
             timers => [new SwipeTurnUx(), new ExploratoryPlaneUx(timers)]);
     }
 

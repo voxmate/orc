@@ -1,7 +1,6 @@
 import voxmate, {IWorldClip} from "@voxmate/voxmate";
 import {removeArrayElement} from "@voxmate/voxmate/utility/array";
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
-import {IAssets} from "./types";
 
 // The phone downloads no more than three files at once either.
 const AT_ONCE = 3;
@@ -27,7 +26,7 @@ export class ClipShelf {
     private readonly queue: Slot[] = [];
     private loading = 0;
 
-    constructor(private readonly assets: IAssets, private readonly unload: (clip: IWorldClip) => void) {
+    constructor(private readonly unload: (clip: IWorldClip) => void) {
     }
 
     clip(asset: string): IWorldClip {
@@ -129,6 +128,6 @@ export class ClipShelf {
     }
 
     private ensure({asset, awaited}: Slot): Promise<void> {
-        return awaited ? this.assets.ensure(asset) : this.assets.ensure(asset, {loadingSound: false});
+        return awaited ? voxmate.assets.ensure(asset) : voxmate.assets.ensure(asset, {loadingSound: false});
     }
 }

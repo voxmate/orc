@@ -16,7 +16,6 @@ import {IPassage, IStage, ScheduleRunner} from "./ScheduleRunner";
 import {SpatialAudioDirector} from "./SpatialAudioDirector";
 import {SpatialWorldController} from "./SpatialWorldController";
 import {
-    IAssets,
     IDaySpec,
     ILineSpec,
     IMarkSpec,
@@ -29,7 +28,6 @@ import {
     IWorldMapSpec,
     SpatialEvent,
     SpatialEventHandler,
-    Synthesize,
     TUNING
 } from "./types";
 import {WorldClock} from "./WorldClock";
@@ -50,8 +48,6 @@ export interface ISpatialWorldOptions {
     extraSounds?: string[];                // the game's own effects that stay loaded
     player: { x: number, y: number, facing?: number, visible?: boolean };
     timers: ITimers;
-    assets: IAssets;
-    synthesize: Synthesize | null;
 }
 
 export interface IPose extends IWorldPoint {
@@ -92,7 +88,7 @@ export class SpatialWorld implements IStage, ISceneHost {
     private retry: () => void = () => undefined;
 
     constructor(private readonly options: ISpatialWorldOptions) {
-        const {villagers, voices, day, sounds, durations, extraSounds, timers, assets, synthesize} = options;
+        const {villagers, voices, day, sounds, durations, extraSounds, timers} = options;
         const tuning = {...TUNING, ...options.tuning};
 
         this.tuning = tuning;
@@ -112,7 +108,7 @@ export class SpatialWorld implements IStage, ISceneHost {
             isMoving: object => this.isWalking(object)
         });
         this.director = new SpatialAudioDirector({
-            map: this.map, villagers, voices, day, sounds, tuning, durations, extraSounds, assets, synthesize
+            map: this.map, villagers, voices, day, sounds, tuning, durations, extraSounds
         });
         this.schedule = new ScheduleRunner(day, this.clock, this, timers);
         this.controller = new SpatialWorldController(this);

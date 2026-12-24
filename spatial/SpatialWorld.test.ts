@@ -70,7 +70,7 @@ const DAY: IDaySpec = {
 // South of the door and 9 meters from Garrick, who is within hearing only while it is open.
 const LISTENING_SPOT = {x: 4.75, y: 8};
 
-const assets = {prefetch: vi.fn(), ensure: vi.fn()};
+const assets = engine.assets = {prefetch: vi.fn(), ensure: vi.fn()};
 
 let world: FakeWorld;
 let village: SpatialWorld;
@@ -120,7 +120,7 @@ function build(options: Partial<ISpatialWorldOptions> = {}) {
         day: DAY, sounds: SOUNDS, durations: () => LINE_MS,
         prefetch: phase => [`from phase ${phase}`],
         player: LISTENING_SPOT,
-        timers, assets, synthesize: null,
+        timers,
         ...options
     });
     village.watch(event => events.push(event));
