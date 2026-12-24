@@ -448,12 +448,13 @@ export abstract class RollActivity<T = any> extends Activity<T> {
         await options.run();
     }
 
-    async confirm(prompt: Sayable = DEFAULT_CONFIRM_PROMPT, discourage: boolean = false, asMenu: boolean = false): Promise<boolean> {
+    async confirm(prompt: Sayable = DEFAULT_CONFIRM_PROMPT, discourage: boolean = false, asMenu: boolean = false,
+                  speech: ISpeechOptions = {}): Promise<boolean> {
         const dex = this.roll();
 
         if (discourage || asMenu) {
 
-            await this.sayDynamicInfo(prompt);
+            await this.sayDynamicInfo(prompt, speech);
 
             if (discourage) {
                 dex.add("No", async () => false);
@@ -464,7 +465,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
             }
         } else {
             dex.add(async () => {
-                await this.sayDynamicContent(prompt);
+                await this.sayDynamicContent(prompt, speech);
                 await this.sayDynamicInfo("Swipe right to confirm");
             }, async () => {
                 return true;
@@ -577,26 +578,26 @@ export abstract class RollActivity<T = any> extends Activity<T> {
         await this.sayDynamicInfo("Voxmate can't play YouTube videos right now.");
     }
 
-    async getTextEntities(text: string): Promise<Entity[]> {
+    async getTextEntities(text: string, speech: ISpeechOptions = {}): Promise<Entity[]> {
         const entities: Entity[] = [];
         const tt = await this.wrap(voxmate.utility.extractTextEntities(text));
 
         for (let entity of tt.entities) {
             if (entity.type == "url")
-                entities.push(new URLEntity(entity.url));
+                entities.push(new URLEntity(entity.url, speech));
 
             if (entity.type == "youtube-video")
-                entities.push(new YoutubeVideoEntity(entity.videoId));
+                entities.push(new YoutubeVideoEntity(entity.videoId, speech));
 
             if (entity.type == "phone-number")
-                entities.push(new PhoneNumberEntity(entity.phoneNumber));
+                entities.push(new PhoneNumberEntity(entity.phoneNumber, speech));
         }
 
         return entities;
     }
 
-    async extendDexWithTextEntities(dex: Rolodex, text: string) {
-        const entities = await this.getTextEntities(text);
+    async extendDexWithTextEntities(dex: Rolodex, text: string, speech: ISpeechOptions = {}) {
+        const entities = await this.getTextEntities(text, speech);
         if (entities.length == 0) {
             this.sound(Sound.EndContent);
             return;
@@ -616,9 +617,9 @@ export abstract class RollActivity<T = any> extends Activity<T> {
         }
     }
 
-    async presentTextEntities(text: string) {
+    async presentTextEntities(text: string, speech: ISpeechOptions = {}) {
         const dex = this.roll();
-        await this.freeze(this.extendDexWithTextEntities(dex, text));
+        await this.freeze(this.extendDexWithTextEntities(dex, text, speech));
         await dex.run({paginateItems: true});
     }
 
@@ -636,7 +637,8 @@ export abstract class RollActivity<T = any> extends Activity<T> {
 
         const {
             escapeAfterLastBlock = false,
-            title = null
+            title = null,
+            speech = {}
         } = options;
 
         if (typeof statements === "string")
@@ -653,7 +655,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
 
                 if (title && title.length > 0)
                     readerDex.add(async () => {
-                        await this.sayDynamicInfo(title);
+                        await this.sayDynamicInfo(title, speech.sensitive ? {sensitive: true} : undefined);
                     });
 
                 let sentences: string[] = [];
@@ -664,10 +666,10 @@ export abstract class RollActivity<T = any> extends Activity<T> {
 
                 for (let sentence of sentences)
                     readerDex.add(async () => {
-                        await this.sayDynamicContent(sentence, {...options.speech});
+                        await this.sayDynamicContent(sentence, speech);
                     }, async () => {
                         const optionsDex = this.roll();
-                        await this.freeze(this.extendDexWithTextEntities(optionsDex, sentence));
+                        await this.freeze(this.extendDexWithTextEntities(optionsDex, sentence, speech));
                         if (options.extendOptions)
                             options.extendOptions(optionsDex, readerDex);
                         await optionsDex.run();

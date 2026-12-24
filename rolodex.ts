@@ -118,6 +118,7 @@ export class RolodexEntryBuilder {
     private condition: ConditionExpression | null = null;
     private hintSound: Sound | undefined = undefined;
     private _sayId: string | undefined = undefined;
+    private _sensitive = false;
 
     constructor(private readonly rolodex: Rolodex,
                 private readonly ring: Ring,
@@ -147,6 +148,12 @@ export class RolodexEntryBuilder {
 
     sayId(id: string): this {
         this._sayId = id;
+        return this;
+    }
+
+    /** The name is private, such as a contact's, and must not leave the phone when it is spoken. */
+    sensitive(): this {
+        this._sensitive = true;
         return this;
     }
 
@@ -196,7 +203,11 @@ export class RolodexEntryBuilder {
             return;
 
         if (typeof spoken === "string" || typeof spoken === "object")
-            await activity.say(spoken as any, this._sayId ? {actor: actor, sayId: this._sayId} : {actor: actor});
+            await activity.say(spoken as any, {
+                actor: actor,
+                ...(this._sayId ? {sayId: this._sayId} : {}),
+                ...(this._sensitive ? {sensitive: true} : {})
+            });
     }
 }
 

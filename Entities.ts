@@ -1,9 +1,9 @@
 import {formatPhoneNumber, formatUrl} from "@voxmate/voxmate/utility/strings";
-import {IYouTubeVideo} from "@voxmate/voxmate";
+import {ISpeechOptions, IYouTubeVideo} from "@voxmate/voxmate";
 import {RollActivity} from "./RollActivity";
 
 export abstract class Entity {
-    constructor(readonly data: string) {
+    constructor(readonly data: string, protected readonly speech: ISpeechOptions = {}) {
     }
 
     async prepare(context: RollActivity) {
@@ -21,7 +21,7 @@ export class URLEntity extends Entity {
     }
 
     override async presentEntity(context: RollActivity) {
-        await context.sayDynamicContent(formatUrl(this.data));
+        await context.sayDynamicContent(formatUrl(this.data), this.speech);
     }
 
 }
@@ -44,7 +44,7 @@ export class YoutubeVideoEntity extends Entity {
 
     override async presentEntity(context: RollActivity) {
         if (this._info) {
-            await context.sayDynamicInfo(`${this._info.title} | YouTube`, {autoDetectLanguage: true});
+            await context.sayDynamicInfo(`${this._info.title} | YouTube`, {...this.speech, autoDetectLanguage: true});
         } else {
             await context.sayDynamicInfo("Play youtube video");
         }
@@ -59,7 +59,7 @@ export class PhoneNumberEntity extends Entity {
     }
 
     async presentEntity(context: RollActivity): Promise<void> {
-        await context.sayDynamicContent(`Use phone number ${formatPhoneNumber(this.data)}`);
+        await context.sayDynamicContent(`Use phone number ${formatPhoneNumber(this.data)}`, this.speech);
     }
 
 }

@@ -251,7 +251,7 @@ class FormActivity extends RollActivity {
                             if (spec.presenter) {
                                 await spec.presenter(value);
                             } else {
-                                await this.sayDynamicContent(value);
+                                await this.sayDynamicContent(value, {sensitive: true});
                             }
 
                             await this.announceValidationError(field, validation);
