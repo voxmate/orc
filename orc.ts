@@ -959,6 +959,7 @@ export abstract class Activity<T = any> {
 
         const interrupt = this.getInterrupt();
         activity.setInterrupt(interrupt);
+        activity._inputs.queue(this._inputs.takeQueuedMove());
 
         let suspendNavigationAfterExecute = false;
         if (this.orchestrator.isNavigationSuspended) {
@@ -1564,6 +1565,10 @@ export abstract class Activity<T = any> {
         }
 
         return null;
+    }
+
+    protected takeWaitingMove(): UserInput | null {
+        return this.routeInterrupt(this._inputs.takeQueuedMove());
     }
 
     input(ui: UserInput): boolean {

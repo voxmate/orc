@@ -1,6 +1,6 @@
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {removeArrayElement} from "@voxmate/voxmate/utility/array";
-import type {DeregisterFunction, UserInput} from "@voxmate/voxmate";
+import {DeregisterFunction, Gesture, UserInput} from "@voxmate/voxmate";
 
 export const HALT_SENTINEL = Symbol("HALT");
 
@@ -64,6 +64,14 @@ export class InputChannel {
     queue(ui: UserInput | null) {
         if (ui && !this._disposed)
             this.queued = ui;
+    }
+
+    takeQueuedMove(): UserInput | null {
+        const queued = this.queued;
+        if (queued?.kind !== "gesture" || (queued.gesture !== Gesture.Up && queued.gesture !== Gesture.Down))
+            return null;
+        this.queued = null;
+        return this.takeFresh(queued);
     }
 
     carry(ui: UserInput | null) {
