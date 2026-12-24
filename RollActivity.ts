@@ -299,7 +299,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
 
     async playLoopEffect(resource: string, volume: number): Promise<IBackgroundLoopController> {
 
-        const playerId = await this.wrap(voxmate.audio.player.init(resource, true, true, true));
+        const playerId = await this.wrap(voxmate.audio.player.init(resource, !resource.startsWith("~"), true, true));
         if (!await this.wrap(voxmate.audio.player.prep(playerId))) {
             return new class implements IBackgroundLoopController {
                 unableToStartPlayback = true;
