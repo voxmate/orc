@@ -121,26 +121,6 @@ describe("GameCenterServiceLauncher", () => {
         });
     });
 
-    test("supports legacy 3-argument launchPlayActivity subclasses", async () => {
-        const launch: IGameCenterServiceLaunch = {
-            action: "play",
-            server: "ws://mock/live",
-            roomId: "r-1",
-        };
-
-        const launcher = new class extends GameCenterServiceLauncher<{moves: number}> {
-            async launchPlayActivity(server: string, service: string, roomId: string): Promise<Activity | null> {
-                return returningActivity(`${service}@${server}#${roomId}`);
-            }
-
-            async launchResultActivity(): Promise<Activity | null> {
-                return null;
-            }
-        }("fourcolors", launch, stubOrchestrator());
-
-        expect(await launcher.run()).toBe("fourcolors@ws://mock/live#r-1");
-    });
-
     test("dispatches result, help, setup, and check-setup actions", async () => {
         const resultPayload: IGameCenterServiceResult<{moves: number}> = {
             ident: "github.com/voxmate/voxlets/tictactoe",

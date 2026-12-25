@@ -430,7 +430,7 @@ describe("RpcConnection lifecycle", () => {
 });
 
 describe("RPCSocketActivity headers and subclass hooks", () => {
-    test("omits legacy Voxmate-User-Id header on platform.voxmate.com and passes matchTicket", async () => {
+    test("names the room and passes matchTicket", async () => {
         const activity = new ProbeSocketActivity(
             "wss://platform.voxmate.com/b/tictactoe@main/ws/tictactoe/r1",
             "tictactoe",
@@ -446,23 +446,6 @@ describe("RPCSocketActivity headers and subclass hooks", () => {
         expect(sock.headers["Service-Room-Id"]).toBe("r1");
         expect(sock.headers["X-Match-Ticket"]).toBe("eyJ.signed.ticket");
         expect(sock.headers["X-Custom"]).toBe("1");
-        expect(sock.headers["Voxmate-User-Id"]).toBeUndefined();
-
-        await emitOpenAndInit(sock);
-        await activity.ready;
-        activity.finish.resolve("ok");
-        await runPromise;
-    });
-
-    test("retains legacy Voxmate-User-Id header on non-platform hosts for backward compatibility", async () => {
-        const activity = new ProbeSocketActivity("ws://mock/platform.voxmate.com", "tictactoe", "r1");
-        const runPromise = startActivity(activity);
-        await flushMicrotasks();
-
-        const sock = hoisted.sockets[0];
-        expect(sock.headers["Voxmate-User-Id"]).toBe("***");
-        expect(sock.headers["Service"]).toBe("tictactoe");
-        expect(sock.headers["Service-Room-Id"]).toBe("r1");
 
         await emitOpenAndInit(sock);
         await activity.ready;

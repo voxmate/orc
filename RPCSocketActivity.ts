@@ -84,11 +84,6 @@ export interface RPCSocketOptions {
     headers?: { [header: string]: string };
 }
 
-function isPlatformSocketUrl(url: string): boolean {
-    const match = /^[a-z][a-z0-9+.-]*:\/\/([^/?#:]+)/i.exec(url);
-    return match !== null && match[1].toLowerCase() === "platform.voxmate.com";
-}
-
 /*
     An ordinary activity that owns the screen for the duration of an RPC session. The
     connection is a service it holds, not a base class it inherits.
@@ -150,9 +145,6 @@ export abstract class RPCSocketActivity<T = any> extends RichActivity<T> {
 
         if (this.socketOptions.matchTicket && !headers["X-Match-Ticket"])
             headers["X-Match-Ticket"] = this.socketOptions.matchTicket;
-
-        if (!isPlatformSocketUrl(url))
-            headers["Voxmate-User-Id"] = "***";
 
         return {
             target: {
