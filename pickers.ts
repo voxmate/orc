@@ -234,7 +234,7 @@ export class PickOneActivity<T> extends Activity<T> {
             return;
 
         if (config.throwRejectedInput) {
-            for (const later of this.takeInputsAfter(ui))
+            for (const later of this.takeInputsAfter(ui.sequence))
                 this.rejectUI(later);
             throw new PickerRejectedInput(ui);
         }

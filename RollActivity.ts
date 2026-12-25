@@ -491,21 +491,22 @@ export abstract class RollActivity<T = any> extends Activity<T> {
             if (data.code === 0)
                 return data.data ?? {};
         } catch (e) {
-                if (e == "INVALID_VERSION") {
-                    await this.say(UPDATE_VOXMATE_FIRST);
-                    return undefined;
-                } else if (e == "NO_INTERNET") {
-                    await this.say(`Unable to start ${ident}. Check your Internet connection.`);
-                    return undefined;
-                } else if (e == "INTERRUPTED" || e == "CONSENT_DENIED") {
-                    return undefined;
-                } else if (isPermissionDenied(e)) {
-                    await this.speakPermissionDenial(e);
-                    return undefined;
-                } else throw e;
-            }
+            await this.sayWhyItDidNotOpen(ident, e);
+            return undefined;
+        }
 
         return null;
+    }
+
+    protected async sayWhyItDidNotOpen(name: string, reason: any) {
+        if (reason == "INVALID_VERSION")
+            await this.say(UPDATE_VOXMATE_FIRST);
+        else if (reason == "NO_INTERNET")
+            await this.say(`Unable to start ${name}. Check your Internet connection.`);
+        else if (isPermissionDenied(reason))
+            await this.speakPermissionDenial(reason);
+        else if (reason != "INTERRUPTED" && reason != "CONSENT_DENIED")
+            throw reason;
     }
 
     protected quit(number: number = 0) {
