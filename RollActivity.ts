@@ -17,6 +17,7 @@ import voxmate, {
     ISpeechOptions,
     UserInput,
     Sound,
+    VoxletPermission,
     VoxmatePermission,
     VoxmatePermissionManifest, KeyPressUserInput
 } from "@voxmate/voxmate";
@@ -368,8 +369,14 @@ export abstract class RollActivity<T = any> extends Activity<T> {
         await this.sayDynamicInfo(permissionDeniedSentence(e));
     }
 
-    protected async attemptGatedAction(action: () => Promise<void> | void): Promise<boolean> {
+    // With a permission, the user is asked for it now, unless the voxlet already has it. A voxlet
+    // that declares it under "onDemand" therefore asks only when the user picks something that needs it.
+    protected async attemptGatedAction(action: () => Promise<void> | void, permission?: VoxletPermission): Promise<boolean> {
         try {
+            if (permission && !await this.wrap(voxmate.permissions.request(permission))) {
+                await this.speakPermissionDenial({permission});
+                return false;
+            }
             await action();
             return true;
         } catch (e) {
@@ -392,7 +399,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
             const copied = await this.attemptGatedAction(async () => {
                 voxmate.system.copyToClipboard(ClipboardDataKind.Text, url);
                 await this.sayInfo("copied");
-            });
+            }, "clipboard");
             if (copied)
                 options.unwind();
         });
@@ -406,7 +413,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
             if (ok) {
                 const opened = await this.attemptGatedAction(() => {
                     voxmate.system.os.open(url);
-                });
+                }, "apps");
                 if (opened) {
                     await this.get();
                     options.unwind();
@@ -426,7 +433,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
             const copied = await this.attemptGatedAction(async () => {
                 voxmate.system.copyToClipboard(ClipboardDataKind.Text, number);
                 await this.sayInfo("copied");
-            });
+            }, "clipboard");
             if (copied)
                 options.unwind();
         });
@@ -442,7 +449,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
                     await this.goto("intercom", {"phone": number});
                     options.unwind();
                 }
-            });
+            }, "apps");
         });
 
         await options.run();
