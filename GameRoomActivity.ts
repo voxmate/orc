@@ -221,7 +221,8 @@ export abstract class GameRoomActivity extends RPCSocketActivity {
                         if (ui.kind == "gesture" && ui.gesture === Gesture.Poke)
                             continue;
 
-                        if (forfeits(ui) || forfeits(await this.sayDynamicInfo("Please wait for your turn. Double swipe left to forfeit the game.")))
+                        const wantsToLeave = forfeits(ui) || forfeits(await this.sayDynamicInfo("Please wait for your turn. Double swipe left to forfeit the game."));
+                        if (wantsToLeave && await this.confirm("Do you want to abandon the game?", true))
                             throw GameRoomActivity.AbandonGame;
                     }
                 });

@@ -42,6 +42,7 @@ export class InputChannel {
     private queued: UserInput[] = [];
     private carried: UserInput | null = null;
     private openedAt: number | null = null;
+    private takesText = false;
 
     private taps: InputTap[] = [];
     private observers: ((ui: UserInput) => void)[] = [];
@@ -83,6 +84,10 @@ export class InputChannel {
 
     open() {
         this.openedAt = Date.now();
+    }
+
+    keepLetters() {
+        this.takesText = true;
     }
 
     takeQueuedAfter(sequence: number): UserInput[] {
@@ -179,6 +184,8 @@ export class InputChannel {
     }
 
     private isFresh(ui: UserInput): boolean {
+        if (isTyped(ui) && this.takesText)
+            return true;
         const waitedSince = isTyped(ui) ? Math.max(ui.origin, this.openedAt ?? Date.now()) : ui.origin;
         return Date.now() - waitedSince < INPUT_REPLAY_TTL_MS;
     }

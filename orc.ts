@@ -200,6 +200,7 @@ export interface IActivityOptions {
     isSubordinate?: boolean;
     freezeQuietly?: boolean;
     cascade?: boolean;
+    takesText?: boolean;
 }
 
 export type SimpleSayable = string | IPrompt
@@ -294,6 +295,7 @@ export class Orchestrator {
     private readonly _returning: UserInput[] = [];
     private readonly _returnsAs = new Set<number>();
     private _latestArrival = NO_INPUT_YET;
+    private _lastUsed = NO_INPUT_YET;
     private _inFrontAgainAt = 0;
     private _arrival = new ControllablePromise<void>();
 
@@ -454,7 +456,20 @@ export class Orchestrator {
         clearTimeout(timer);
     }
 
+    get lastUsedInput(): number {
+        return this._lastUsed;
+    }
+
+    markUsed(ui: UserInput) {
+        this._lastUsed = Math.max(this._lastUsed, ui.sequence);
+    }
+
+    leaveUnused(ui: UserInput) {
+        this._lastUsed = Math.min(this._lastUsed, ui.sequence - 1);
+    }
+
     keepPlaceOf(ui: UserInput, returnsAs: number) {
+        this.leaveUnused(ui);
         this._returning.push({...ui, isInterrupt: false}, ...this.getTopActivity()?.takeInputsAfter(ui.sequence) ?? []);
         this._returnsAs.add(returnsAs);
     }
@@ -487,7 +502,7 @@ export class Orchestrator {
         const handled = await this.handleSpecialUserInput(ui);
 
         if (handled)
-            return;
+            return this.markUsed(ui);
 
         await this.delegateToTopActivity(async activity => {
             if (!activity.input(ui))
@@ -993,6 +1008,8 @@ export abstract class Activity<T = any> {
         this._loadingErrorPrompt = options.loadingErrorPrompt || LOADING_ERROR_PROMPT;
         this.isSubordinate = !!options.isSubordinate;
         this._freezeQuietly = !!options.freezeQuietly;
+        if (options.takesText)
+            this._inputs.keepLetters();
     }
 
     get isSimulator() {
@@ -1487,6 +1504,8 @@ export abstract class Activity<T = any> {
             await this.haltIfEnded();
 
             const ui = interruption && (this.orchestrator.getTopActivity()?.takeEarliestInput(interruption) ?? interruption);
+            if (ui)
+                this.orchestrator.markUsed(ui);
 
             if (qualifiedOptions?.forwardInterrupt && ui) {
                 this.rejectUI(ui);
@@ -1628,7 +1647,10 @@ export abstract class Activity<T = any> {
     }
 
     protected takeWaitingMove(): UserInput | null {
-        return this.routeInterrupt(this._inputs.takeQueuedMove());
+        const move = this._inputs.takeQueuedMove();
+        if (move)
+            this.orchestrator.markUsed(move);
+        return this.routeInterrupt(move);
     }
 
     input(ui: UserInput): boolean {
@@ -1675,6 +1697,7 @@ export abstract class Activity<T = any> {
                 }
             },
             commit: taken => {
+                this.orchestrator.markUsed(taken);
                 for (const claim of claims) {
                     if (claim.held === taken)
                         claim.commit();
@@ -1734,7 +1757,11 @@ export abstract class Activity<T = any> {
     }
 
     tapInput(predicate: (ui: UserInput) => boolean, handler: (ui: UserInput) => void): DeregisterFunction {
-        return this.autoClearing(this._inputs.tap(predicate, this.guardedInputHandler(handler)));
+        const handle = this.guardedInputHandler(handler);
+        return this.autoClearing(this._inputs.tap(predicate, ui => {
+            this.orchestrator.markUsed(ui);
+            handle(ui);
+        }));
     }
 
     observeInput(handler: (ui: UserInput) => void): DeregisterFunction {

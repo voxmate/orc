@@ -4,8 +4,8 @@ import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {
     AnyFunction,
     DeregisterFunction,
-    IKeyPress,
     KeyKind,
+    KeyPressUserInput,
     QRCode,
     RecordingId,
     ResourceId,
@@ -186,12 +186,14 @@ class FormActivity extends RollActivity {
         }
     }
 
-    private async editFormField(field: string, typed: IKeyPress | null = null) {
+    private async editFormField(field: string, typed: KeyPressUserInput | null = null) {
         const current = this.responses[field];
         const spec = this.getFieldSpec(field);
 
         if (spec.type == "text") {
             if (spec.useDialPad) {
+                if (typed)
+                    this.orchestrator.leaveUnused(typed);
                 this.responses[field] = await this.editDialPadField(current, {
                     initial: spec.initialText ?? undefined,
                     maxInputLength: spec.maxLength ?? undefined

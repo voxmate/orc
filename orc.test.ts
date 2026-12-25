@@ -71,7 +71,8 @@ class DetachedActivity extends ThunkActivity {
                 this.context = previous;
             }
         },
-        isAttached: () => false
+        isAttached: () => false,
+        markUsed: () => undefined,
     };
 
     override get orchestrator(): Orchestrator {
@@ -853,29 +854,45 @@ describe("cascade teardown", () => {
 
 describe("RollActivity.goto", () => {
 
+    const system = (globalThis as any).voxmate.system;
+    const realGoto = system.goto;
+    const orc = new Orchestrator();
+
+    class ProbeRollActivity extends RollActivity {
+        protected async run(): Promise<void> {
+        }
+
+        override get orchestrator(): Orchestrator {
+            return orc;
+        }
+
+        async launch(ident: string): Promise<any> {
+            return await this.goto(ident);
+        }
+
+        override async wrap<T>(promise: Promise<T>): Promise<T> {
+            return await promise;
+        }
+    }
+
+    afterEach(() => {
+        system.goto = realGoto;
+    });
+
     test("returns undefined cleanly when consent is denied instead of crashing the caller", async () => {
-        const system = (globalThis as any).voxmate.system;
-        const prevGoto = system.goto;
         system.goto = vi.fn().mockRejectedValue(new IntrinsicError("CONSENT_DENIED"));
+        await expect(new ProbeRollActivity().launch("github.com/voxmate/voxlets/radio")).resolves.toBeUndefined();
+    });
 
-        class ProbeRollActivity extends RollActivity {
-            protected async run(): Promise<void> {
-            }
-
-            async launch(ident: string): Promise<any> {
-                return await this.goto(ident);
-            }
-
-            override async wrap<T>(promise: Promise<T>): Promise<T> {
-                return await promise;
-            }
-        }
-
+    test("hands every input after the last one that was used to the voxlet that opens", async () => {
+        system.goto = vi.fn().mockResolvedValue({code: 0, data: "done"});
         const activity = new ProbeRollActivity();
-        try {
-            await expect(activity.launch("github.com/voxmate/voxlets/radio")).resolves.toBeUndefined();
-        } finally {
-            system.goto = prevGoto;
-        }
+        for (const {sequence} of [gesture(7), gesture(5)])
+            orc.markUsed(gesture(sequence));
+        await activity.launch("editor");
+        orc.leaveUnused(gesture(7));
+        await activity.launch("dialpad");
+
+        expect(system.goto.mock.calls).toEqual([["editor", undefined, undefined, 7], ["dialpad", undefined, undefined, 6]]);
     });
 });

@@ -16,6 +16,7 @@ import voxmate, {
     IInputMethods,
     IKeyPress,
     ISpeechOptions,
+    IVoxletExecutionResult,
     UserInput,
     Sound,
     VoxletPermission,
@@ -487,8 +488,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
     protected async goto(ident: string, payload?: any, version?: number): Promise<any | undefined> {
 
         try {
-            const data = await this.wrap(voxmate.system.goto(ident, payload, version));
-            this.orchestrator.forgetInputFromBefore();
+            const data = await this.leaveFor(ident, payload, version);
             if (data.code === 0)
                 return data.data ?? {};
         } catch (e) {
@@ -497,6 +497,14 @@ export abstract class RollActivity<T = any> extends Activity<T> {
         }
 
         return null;
+    }
+
+    private async leaveFor(ident: string, payload?: any, version?: number): Promise<IVoxletExecutionResult> {
+        try {
+            return await this.wrap(voxmate.system.goto(ident, payload, version, this.orchestrator.lastUsedInput));
+        } finally {
+            this.orchestrator.forgetInputFromBefore();
+        }
     }
 
     protected async sayWhyItDidNotOpen(name: string, reason: any) {
