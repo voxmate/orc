@@ -31,8 +31,11 @@ function isFresh(ui: UserInput): boolean {
     return Date.now() - ui.origin < INPUT_REPLAY_TTL_MS;
 }
 
+function isTyped(ui: UserInput): boolean {
+    return ui.kind === "keyPress";
+}
+
 function withoutSuperseded(inputs: UserInput[]): UserInput[] {
-    const isTyped = (ui: UserInput) => ui.kind === "keyPress";
     return inputs.filter((ui, i) => i === inputs.length - 1 || isTyped(ui) || isTyped(inputs[i + 1]));
 }
 
@@ -77,11 +80,23 @@ export class InputChannel {
         this.queued = withoutSuperseded([...others, ui].sort((one, other) => one.sequence - other.sequence));
     }
 
+    get holdsLetters(): boolean {
+        return this.queued.some(ui => isTyped(ui) && isFresh(ui));
+    }
+
     takeQueuedAfter(ui: UserInput): UserInput[] {
         const isLater = (queued: UserInput) => queued.sequence > ui.sequence;
         const later = this.queued.filter(isLater);
         this.queued = this.queued.filter(queued => !isLater(queued));
         return later;
+    }
+
+    takeEarliest(ui: UserInput): UserInput {
+        const waiting = this.queued.find(isFresh);
+        if (!waiting || waiting.sequence > ui.sequence)
+            return ui;
+        this.queue(ui);
+        return this.queued.shift()!;
     }
 
     takeQueuedMove(): UserInput | null {

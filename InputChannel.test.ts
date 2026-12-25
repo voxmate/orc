@@ -79,6 +79,63 @@ describe("rendezvous (last-consumer-wins)", () => {
     });
 });
 
+describe("typed letters", () => {
+
+    function drain(ch: InputChannel): UserInput[] {
+        const taken: UserInput[] = [];
+        for (let claim = ch.claim(); claim.held; claim = ch.claim()) {
+            taken.push(claim.held);
+            claim.commit();
+        }
+        return taken;
+    }
+
+    test("none is lost while nobody is listening, and they come out in the order they were typed", () => {
+        const ch = new InputChannel();
+        const letters = [1, 2, 3].map(seq => mk(seq, "keyPress"));
+        letters.forEach(ui => ch.input(ui));
+
+        expect(drain(ch)).toEqual(letters);
+    });
+
+    test("one that is handed back goes in front of those typed after it", () => {
+        const ch = new InputChannel();
+        const claim = ch.claim();
+        const letters = [1, 2, 3].map(seq => mk(seq, "keyPress"));
+        letters.forEach(ui => ch.input(ui));
+        claim.abandon();
+
+        expect(drain(ch)).toEqual(letters);
+    });
+
+    test("one that waits goes before one that interrupts a sentence", () => {
+        const ch = new InputChannel();
+        const [waiting, interrupting, later] = [1, 2, 3].map(seq => mk(seq, "keyPress"));
+        ch.input(waiting);
+        ch.input(later);
+
+        expect(ch.takeEarliest(interrupting)).toBe(waiting);
+        expect(drain(ch)).toEqual([interrupting, later]);
+    });
+
+    test("a swipe that interrupts a sentence goes before the swipe after it", () => {
+        const ch = new InputChannel();
+        const [interrupting, later] = [mk(1), mk(2)];
+        ch.input(later);
+
+        expect(ch.takeEarliest(interrupting)).toBe(interrupting);
+        expect(drain(ch)).toEqual([later]);
+    });
+
+    test("a swipe replaces the swipe before it, but not the letters around it", () => {
+        const ch = new InputChannel();
+        const [first, replaced, latest, last] = [mk(1, "keyPress"), mk(2), mk(3), mk(4, "keyPress")];
+        [first, replaced, latest, last].forEach(ui => ch.input(ui));
+
+        expect(drain(ch)).toEqual([first, latest, last]);
+    });
+});
+
 describe("buffer freshness TTL", () => {
 
     beforeEach(() => vi.useFakeTimers());

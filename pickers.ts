@@ -233,8 +233,11 @@ export class PickOneActivity<T> extends Activity<T> {
         if (!ui || ui.kind == "gesture")
             return;
 
-        if (config.throwRejectedInput)
+        if (config.throwRejectedInput) {
+            for (const later of this.takeInputsAfter(ui))
+                this.rejectUI(later);
             throw new PickerRejectedInput(ui);
+        }
 
         if (config.upstreamRejectedInput)
             config.upstreamRejectedInput.input(ui);

@@ -1453,10 +1453,12 @@ export abstract class Activity<T = any> {
 
         if (speech && speech.interrupted) {
 
-            const ui = speech.interruptionInput;
+            const interruption = speech.interruptionInput;
 
-            await this.orchestrator.handleSpecialUserInput(ui);
+            await this.orchestrator.handleSpecialUserInput(interruption);
             await this.haltIfEnded();
+
+            const ui = interruption && (this.orchestrator.getTopActivity()?.takeEarliestInput(interruption) ?? interruption);
 
             if (qualifiedOptions?.forwardInterrupt && ui) {
                 this.rejectUI(ui);
@@ -1607,6 +1609,10 @@ export abstract class Activity<T = any> {
 
     takeInputsAfter(ui: UserInput): UserInput[] {
         return this._inputs.takeQueuedAfter(ui);
+    }
+
+    takeEarliestInput(ui: UserInput): UserInput {
+        return this._inputs.takeEarliest(ui);
     }
 
     private leaseInput(): InputLease {
@@ -1998,7 +2004,7 @@ export abstract class Activity<T = any> {
                 this.setInterrupt(ui);
 
             // If help shown more than 3 times, do not show help
-            if (!this.isSubordinate) {
+            if (!this.isSubordinate && !this._inputs.holdsLetters) {
                 const key = "___voxmate_hint_for_" + this.constructor.name;
                 await this.repeatAtMost(key, async () => {
                     await this.invokeHint();

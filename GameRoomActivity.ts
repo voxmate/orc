@@ -2,7 +2,7 @@ import {RPCSocketActivity, subscribe} from "./RPCSocketActivity";
 import {ControllablePromise, currentTimeMillis} from "@voxmate/voxmate/utility/common";
 import {RpcFault} from "./RpcConnection";
 import {CancellationToken, GameRoomConstants, GameRoomStatus} from "./RPCUtility";
-import voxmate, {DeregisterFunction, Gesture, Sound} from "@voxmate/voxmate";
+import voxmate, {DeregisterFunction, Gesture, Sound, UserInput} from "@voxmate/voxmate";
 import {Activity} from "./orc";
 import {RollActivity} from "./RollActivity";
 import {GameRoomResult, MatchEnding} from "./gamecenter";
@@ -14,6 +14,10 @@ const TICK_FAST_BEFORE_END_MS = 10_000;
 const AWAKE_AFTER_END_MS = 5_000;
 const AWAKE_WITHOUT_CLOCK_MS = 180_000;
 const MOVE_TRAVELS_MS = 15_000;
+
+function forfeits(ui: UserInput | null): boolean {
+    return ui?.kind === "gesture" && ui.gesture === Gesture.DoubleLeft;
+}
 
 export abstract class GameRoomActivity extends RPCSocketActivity {
 
@@ -214,15 +218,11 @@ export abstract class GameRoomActivity extends RPCSocketActivity {
                     while (this.isActive) {
                         const ui = await this.get();
 
-                        if (ui.kind == "gesture") {
-                            if (ui.gesture === Gesture.Poke)
-                                continue;
+                        if (ui.kind == "gesture" && ui.gesture === Gesture.Poke)
+                            continue;
 
-                            if (ui.gesture === Gesture.DoubleLeft)
-                                throw GameRoomActivity.AbandonGame;
-                        }
-
-                        await this.sayDynamicInfo("Please wait for your turn. Double swipe left to forfeit the game.");
+                        if (forfeits(ui) || forfeits(await this.sayDynamicInfo("Please wait for your turn. Double swipe left to forfeit the game.")))
+                            throw GameRoomActivity.AbandonGame;
                     }
                 });
             }
