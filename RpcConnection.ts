@@ -86,6 +86,7 @@ export type RpcOwner = Pick<Activity,
 
 const ATTEMPT_PATIENCE_MS = 8_000;
 const RETRY_DELAYS_MS = [0, 1_000, 2_000, 4_000, 5_000];
+const STEADY_AFTER_MS = 5_000;
 const REMEMBERED_ANSWERS = 5;
 const BEAT = {text: `{"protocol":"ping"}`, reply: `{"protocol":"pong"}`};
 
@@ -146,6 +147,7 @@ class RpcConnection implements RpcClient {
     private _refusal: IRPCEndMessage | null = null;
     private _terminated: { readonly reason: string } | null = null;
     private _attemptedAt = 0;
+    private _onlineSince = 0;
     private _clearPatience: DeregisterFunction = () => undefined;
 
     constructor(private readonly owner: RpcOwner, private readonly request: RpcConnectRequest) {
@@ -202,6 +204,8 @@ class RpcConnection implements RpcClient {
 
     private loseSocket(error: string) {
         this._latestError = error;
+        if (this._isOnline && currentTimeMillis() - this._onlineSince >= STEADY_AFTER_MS)
+            this._failedAttempts = 0;
         this._isOnline = false;
         this._clearPatience();
         this._socket?.close(GOING_AWAY);
@@ -215,6 +219,7 @@ class RpcConnection implements RpcClient {
 
         if (this._lostAt === null) {
             this._lostAt = currentTimeMillis();
+            this.stopClocks();
             this.request.onLink?.("lost");
         } else if (currentTimeMillis() - this._lostAt >= this._awayLimitMs) {
             this._fault.resolve({kind: "lost"});
@@ -226,6 +231,11 @@ class RpcConnection implements RpcClient {
         const alreadyWaited = currentTimeMillis() - this._attemptedAt;
         this._failedAttempts++;
         this.owner.setTimeout(() => this.openSocket(), Math.max(0, delay - alreadyWaited));
+    }
+
+    private stopClocks() {
+        for (const question of this._questions.values())
+            question.limitTime(undefined);
     }
 
     private terminate(reason: string) {
@@ -282,7 +292,7 @@ class RpcConnection implements RpcClient {
         this._clearPatience();
         this._isOnline = true;
         this._wasConnected = true;
-        this._failedAttempts = 0;
+        this._onlineSince = currentTimeMillis();
         this._awayLimitMs = init.awayLimitMs;
         if (!init.resumed)
             this._seen = init.seen;

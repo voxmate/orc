@@ -193,6 +193,15 @@ export abstract class RPCSocketActivity<T = any> extends RichActivity<T> {
         return this._isConnectionLost;
     }
 
+    protected tellWhileLost(sentence: string) {
+        this.rpc.afterEvents(async () => {
+            if (!this._isConnectionLost)
+                return;
+            this._hasToldLoss = true;
+            await this.tellAside(sentence);
+        });
+    }
+
     protected async tellAside(sentence: string): Promise<void> {
         await this.runSubActivityInIsolation(async (activity) => {
             await activity.sayDynamicInfo(sentence);

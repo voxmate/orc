@@ -183,6 +183,10 @@ class ProbeSocketActivity extends RPCSocketActivity<any> {
         return await this.finish;
     }
 
+    promise(sentence: string) {
+        this.tellWhileLost(sentence);
+    }
+
     callRpc<T = any>(method: string, data?: any): Promise<T> {
         return this.rpc.call<T>(method, data);
     }
@@ -730,6 +734,29 @@ describe("a connection that drops", () => {
         expect(hoisted.sockets.slice(0, -1).every(sock => sock.closed)).toBe(true);
     });
 
+    test("does not hammer a room that answers and hangs up again, and starts over after a connection that held", async () => {
+        const {first} = await connected();
+        const start = Date.now();
+        const waits: number[] = [];
+        let dropped = first;
+        for (let losses = 1; losses <= 5; losses++) {
+            const lostAt = Date.now() - start;
+            await emit(dropped, SocketEventKind.Error, {error: "gone"});
+            const opened = hoisted.sockets.length;
+            while (hoisted.sockets.length === opened)
+                await vi.advanceTimersByTimeAsync(250);
+            waits.push(Math.round((Date.now() - start - lostAt) / 1_000));
+            dropped = hoisted.sockets[opened];
+            await emitOpenAndInit(dropped, {resumed: true});
+        }
+        expect(waits).toEqual([0, 1, 2, 4, 5]);
+
+        await vi.advanceTimersByTimeAsync(6_000);
+        await emit(dropped, SocketEventKind.Error, {error: "gone"});
+        await vi.advanceTimersByTimeAsync(0);
+        expect(hoisted.sockets).toHaveLength(7);
+    });
+
     test("ignores what an abandoned attempt still says", async () => {
         const heard: number[] = [];
         const {first} = await connected({events: {n: [handler(data => heard.push(data))]}});
@@ -755,6 +782,7 @@ describe("a connection that drops", () => {
         expect(framesOn(second).map(frame => frame.method ?? frame.protocol)).toEqual(["load", "post", "ready"]);
 
         await emit(second, SocketEventKind.Error, {error: "gone"});
+        await vi.advanceTimersByTimeAsync(1_000);
         expect((await comeBack()).headers["X-Session-Seen"]).toBe("70");
     });
 
@@ -766,6 +794,7 @@ describe("a connection that drops", () => {
         await emit(first, SocketEventKind.Error, {error: "gone"});
         const second = await comeBack({resumed: false, seen: 7});
         await emit(second, SocketEventKind.Error, {error: "gone"});
+        await vi.advanceTimersByTimeAsync(1_000);
 
         const third = await comeBack({resumed: false, seen: 9});
         const [load] = framesOn(third);
@@ -973,6 +1002,29 @@ describe("what the user hears about the connection", () => {
         expect(spoken()).toEqual(["No connection. Trying again.", "Connected again."]);
     });
 
+    test("the return after a promise that depends on it, however soon it comes", async () => {
+        const {activity, first} = await startProbe();
+        await emit(first, SocketEventKind.Error, {error: "gone"});
+        activity.promise("Your message will be sent when you are connected again.");
+        await vi.advanceTimersByTimeAsync(500);
+        const second = await comeBack();
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(spoken()).toEqual(["Your message will be sent when you are connected again.", "Connected again."]);
+
+        activity.promise("Your message will be sent when you are connected again.");
+        await vi.advanceTimersByTimeAsync(50);
+        expect(spoken()).toHaveLength(2);
+        expect(second.closed).toBe(false);
+    });
+
+    test("the loss is not told again after such a promise", async () => {
+        const {activity, first} = await startProbe();
+        await emit(first, SocketEventKind.Error, {error: "gone"});
+        activity.promise("Your message will be sent when you are connected again.");
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(spoken()).toEqual(["Your message will be sent when you are connected again."]);
+    });
+
     test("that there is no return, and then the activity ends", async () => {
         const {activity, first} = await startProbe();
         await emit(first, SocketEventKind.Error, {error: "gone"});
@@ -1090,6 +1142,20 @@ describe("a match", () => {
         await vi.advanceTimersByTimeAsync(5);
         expect(sounds()).toEqual([Sound.Tick, Sound.StopSounds, Sound.TickFast, Sound.StopSounds]);
         expect(framesOn(first).pop()).toEqual({protocol: "response", requestId: "q1", data: "e4"});
+    });
+
+    test("does not tick while the connection is gone, because the clock of the match stands still", async () => {
+        const {first} = await startMatch();
+        await receive(first, {protocol: "rpc", requestId: "q1", method: "move", data: null, timeout: 30_000});
+        await vi.advanceTimersByTimeAsync(5_000);
+        await emit(first, SocketEventKind.Error, {error: "gone"});
+        await vi.advanceTimersByTimeAsync(40_000);
+        expect(sounds()).toEqual([]);
+
+        const back = await comeBack();
+        await receive(back, {protocol: "rpc", requestId: "q1", method: "move", data: null, timeout: 25_000});
+        await vi.advanceTimersByTimeAsync(5_500);
+        expect(sounds()).toEqual([Sound.Tick]);
     });
 
     test("can be left from outside the room, with the ticket", async () => {
