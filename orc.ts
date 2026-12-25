@@ -2012,6 +2012,7 @@ export abstract class Activity<T = any> {
             }
 
             this.getInterrupt();
+            this._inputs.open();
             return await this.run();
 
         } catch (e) {

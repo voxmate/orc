@@ -136,6 +136,29 @@ describe("typed letters", () => {
     });
 });
 
+describe("letters typed before the activity opened", () => {
+
+    beforeEach(() => vi.useFakeTimers());
+
+    test("wait until it opens, and go stale only after that", async () => {
+        vi.setSystemTime(0);
+        const ch = new InputChannel();
+        const [letter, swipe] = [mk(1, "keyPress"), mk(2)];
+        ch.input(letter);
+        ch.input(swipe);
+
+        vi.setSystemTime(INPUT_REPLAY_TTL_MS * 10);
+        ch.open();
+        vi.setSystemTime(INPUT_REPLAY_TTL_MS * 11 - 1);
+        const claim = ch.claim();
+        expect(claim.held).toBe(letter);
+        claim.abandon();
+
+        vi.setSystemTime(INPUT_REPLAY_TTL_MS * 11);
+        expect(ch.claim().held).toBeNull();
+    });
+});
+
 describe("buffer freshness TTL", () => {
 
     beforeEach(() => vi.useFakeTimers());

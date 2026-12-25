@@ -27,10 +27,6 @@ type LiveClaim = {
     halt(): void;
 };
 
-function isFresh(ui: UserInput): boolean {
-    return Date.now() - ui.origin < INPUT_REPLAY_TTL_MS;
-}
-
 function isTyped(ui: UserInput): boolean {
     return ui.kind === "keyPress";
 }
@@ -45,6 +41,7 @@ export class InputChannel {
     private claims: LiveClaim[] = [];
     private queued: UserInput[] = [];
     private carried: UserInput | null = null;
+    private openedAt: number | null = null;
 
     private taps: InputTap[] = [];
     private observers: ((ui: UserInput) => void)[] = [];
@@ -76,12 +73,16 @@ export class InputChannel {
     queue(ui: UserInput | null) {
         if (!ui || this._disposed)
             return;
-        const others = this.queued.filter(queued => queued !== ui && isFresh(queued));
+        const others = this.queued.filter(queued => queued !== ui && this.isFresh(queued));
         this.queued = withoutSuperseded([...others, ui].sort((one, other) => one.sequence - other.sequence));
     }
 
     get holdsLetters(): boolean {
-        return this.queued.some(ui => isTyped(ui) && isFresh(ui));
+        return this.queued.some(ui => isTyped(ui) && this.isFresh(ui));
+    }
+
+    open() {
+        this.openedAt = Date.now();
     }
 
     takeQueuedAfter(ui: UserInput): UserInput[] {
@@ -92,7 +93,7 @@ export class InputChannel {
     }
 
     takeEarliest(ui: UserInput): UserInput {
-        const waiting = this.queued.find(isFresh);
+        const waiting = this.queued.find(queued => this.isFresh(queued));
         if (!waiting || waiting.sequence > ui.sequence)
             return ui;
         this.queue(ui);
@@ -100,7 +101,7 @@ export class InputChannel {
     }
 
     takeQueuedMove(): UserInput | null {
-        this.queued = this.queued.filter(isFresh);
+        this.queued = this.queued.filter(queued => this.isFresh(queued));
         const [next] = this.queued;
         if (next?.kind !== "gesture" || (next.gesture !== Gesture.Up && next.gesture !== Gesture.Down))
             return null;
@@ -116,7 +117,7 @@ export class InputChannel {
     takeCarried(): UserInput | null {
         const held = this.carried;
         this.carried = null;
-        return held && isFresh(held) ? held : null;
+        return held && this.isFresh(held) ? held : null;
     }
 
     claim(): InputClaim {
@@ -173,8 +174,13 @@ export class InputChannel {
     }
 
     private takeQueued(): UserInput | null {
-        this.queued = this.queued.filter(isFresh);
+        this.queued = this.queued.filter(queued => this.isFresh(queued));
         return this.queued.shift() ?? null;
+    }
+
+    private isFresh(ui: UserInput): boolean {
+        const waitedSince = isTyped(ui) ? Math.max(ui.origin, this.openedAt ?? Date.now()) : ui.origin;
+        return Date.now() - waitedSince < INPUT_REPLAY_TTL_MS;
     }
 
     dispose() {
