@@ -52,6 +52,7 @@ const NOOP = () => {
 const LOADING_PROMPT: IPrompt = {[EN]: "Loading, please wait"};
 const LOADING_ERROR_PROMPT: IPrompt = {[EN]: "An error has occurred while loading"};
 const NO_CONTEXTUAL_HELP: IPrompt = {[EN]: "There's no contextual help available right now."};
+export const UPDATE_VOXMATE_FIRST = "Please update Voxmate to open this app.";
 const NO_VOICE_COMMANDS: IPrompt = {[EN]: "There are no voice commands available."};
 
 
@@ -555,8 +556,7 @@ export class Orchestrator {
                 for (let feature of this.requiredFeatures) {
                     if (!this.hasFeature(feature)) {
                         this.suspendNavigation();
-                        await voxmate.audio.say("Voxmate needs to be updated to run this app. " +
-                            "Please download Voxmate update in Google Play.");
+                        await voxmate.audio.say(UPDATE_VOXMATE_FIRST);
                         return;
                     }
                 }
