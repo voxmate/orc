@@ -154,6 +154,7 @@ test.each([
     [true, "played", "You won."],
     [false, "played", "You lost."],
     [null, "played", "It was a draw."],
+    [undefined, "played", "It was a draw."],
     [true, "out-of-time", "You won because Bob ran out of time."],
     [false, "out-of-time", "You lost because you ran out of time."],
     [true, "left", "You won because Bob left the game."],

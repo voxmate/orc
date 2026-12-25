@@ -57,7 +57,7 @@ export async function leaveMatch(owner: Activity, service: string, launch: IGame
     room.close();
 }
 
-export function describeEnding(hasWon: boolean | null, ending: MatchEnding | undefined, opponents: string): string {
+export function describeEnding(hasWon: boolean | null | undefined, ending: MatchEnding | undefined, opponents: string): string {
     switch (ending) {
         case "out-of-time":
             return hasWon ? `You won because ${opponents} ran out of time.` : "You lost because you ran out of time.";
@@ -70,7 +70,7 @@ export function describeEnding(hasWon: boolean | null, ending: MatchEnding | und
         case "never-began":
             return "The game was called off before it began.";
     }
-    if (hasWon === null)
+    if (typeof hasWon !== "boolean")
         return "It was a draw.";
     return hasWon ? "You won." : "You lost.";
 }
