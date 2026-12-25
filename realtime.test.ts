@@ -11,6 +11,7 @@ interface OpenedSocket {
     closed: boolean;
     closedWith: number | undefined;
     beat: { text: string, reply: string, everyMs: number } | undefined;
+    interruption: { begins: string, ends: string } | undefined;
     callback: SocketCallback;
 }
 
@@ -28,6 +29,7 @@ const hoisted = vi.hoisted(() => {
             telemetry: {
                 error: vi.fn(),
             },
+            stayAwake: vi.fn(),
         },
         input: {
             setVoiceInputMode: vi.fn(),
@@ -62,6 +64,7 @@ const hoisted = vi.hoisted(() => {
                     closed: false,
                     closedWith: undefined,
                     beat: options?.beat,
+                    interruption: options?.interruption,
                     callback,
                 };
                 sockets.push(record);
@@ -91,6 +94,7 @@ const hoisted = vi.hoisted(() => {
             voxmate.system.telemetry.error.mockClear();
             voxmate.audio.say.mockClear();
             voxmate.audio.sound.mockClear();
+            voxmate.system.stayAwake.mockClear();
         },
         restoreGlobal: () => {
             if (hadVoxmate)
@@ -1156,6 +1160,55 @@ describe("a match", () => {
         await receive(back, {protocol: "rpc", requestId: "q1", method: "move", data: null, timeout: 25_000});
         await vi.advanceTimersByTimeAsync(5_500);
         expect(sounds()).toEqual([Sound.Tick]);
+    });
+
+    test("lets the engine say when something else has the phone, which a chat does not", async () => {
+        const {first} = await startMatch();
+        expect(first.interruption).toEqual({begins: `{"protocol":"away"}`, ends: `{"protocol":"back"}`});
+
+        const connecting = connectRpc(createStubOwner(), chatRequest());
+        const chat = hoisted.sockets[1];
+        await emitOpenAndInit(chat);
+        await connecting;
+        expect(chat.interruption).toBeUndefined();
+    });
+
+    const awakeFor = () => hoisted.voxmate.system.stayAwake.mock.calls.map(([ms]: any[]) => Math.round(ms / 1_000));
+
+    test("keeps a locked phone awake in the player's own turn, and until the move has arrived", async () => {
+        const {game, first} = await startMatch();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(awakeFor()).toEqual([]);
+
+        await receive(first, {protocol: "rpc", requestId: "q1", method: "move", data: null, timeout: 30_000});
+        expect(awakeFor()).toEqual([35]);
+        await receive(first, {protocol: "rpc", requestId: "q1", method: "move", data: null});
+        expect(awakeFor()).toEqual([35, 180]);
+
+        game.turn.resolve("e4");
+        await vi.advanceTimersByTimeAsync(5);
+        expect(awakeFor()).toEqual([35, 180, 15]);
+    });
+
+    test("keeps a locked phone awake while the connection of a match is lost, so that it can come back", async () => {
+        const {first} = await startMatch();
+        await emit(first, SocketEventKind.Error, {error: "gone"});
+        expect(awakeFor()).toEqual([180]);
+        await comeBack();
+        expect(awakeFor()).toEqual([180, 0]);
+    });
+
+    test("stays awake with a move that could not leave the phone", async () => {
+        const {game, first} = await startMatch();
+        await receive(first, {protocol: "rpc", requestId: "q1", method: "move", data: null, timeout: 30_000});
+        game.turn.resolve("e4");
+        await vi.advanceTimersByTimeAsync(5);
+        await vi.advanceTimersByTimeAsync(6_000);
+        await emit(first, SocketEventKind.Error, {error: "no sign of life"});
+        expect(awakeFor()).toEqual([35, 15, 180]);
+        await vi.advanceTimersByTimeAsync(0);
+        await comeBack();
+        expect(awakeFor()).toEqual([35, 15, 180, 15]);
     });
 
     test("can be left from outside the room, with the ticket", async () => {

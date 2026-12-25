@@ -2,7 +2,7 @@ import {RPCSocketActivity, subscribe} from "./RPCSocketActivity";
 import {ControllablePromise, currentTimeMillis} from "@voxmate/voxmate/utility/common";
 import {RpcFault} from "./RpcConnection";
 import {CancellationToken, GameRoomConstants, GameRoomStatus} from "./RPCUtility";
-import {DeregisterFunction, Gesture, Sound} from "@voxmate/voxmate";
+import voxmate, {DeregisterFunction, Gesture, Sound} from "@voxmate/voxmate";
 import {Activity} from "./orc";
 import {RollActivity} from "./RollActivity";
 import {GameRoomResult, MatchEnding} from "./gamecenter";
@@ -11,16 +11,22 @@ const BEAT_MS = 5_000;
 const LEAVE_PATIENCE_MS = 3_000;
 const TICK_BEFORE_END_MS = 20_000;
 const TICK_FAST_BEFORE_END_MS = 10_000;
+const AWAKE_AFTER_END_MS = 5_000;
+const AWAKE_WITHOUT_CLOCK_MS = 180_000;
+const MOVE_TRAVELS_MS = 15_000;
 
 export abstract class GameRoomActivity extends RPCSocketActivity {
 
     static AbandonGame = Symbol("Abandon Game");
 
     protected override readonly beatMs: number = BEAT_MS;
+    protected override readonly tellsInterruptions: boolean = true;
 
     private _status: GameRoomStatus = GameRoomStatus.Gathering;
     private _statusActivity: Activity | null = null;
     private readonly _gameEnded = new ControllablePromise<MatchEnding>();
+    private readonly _openTurns = new Set<CancellationToken>();
+    private _moveTravelsUntil = 0;
 
     @subscribe(GameRoomConstants.infoChannel)
     private async remoteInfo(message: string) {
@@ -101,13 +107,45 @@ export abstract class GameRoomActivity extends RPCSocketActivity {
         };
     }
 
+    private stayAwakeForTheMatch() {
+        const now = currentTimeMillis();
+        const waits = [...this._openTurns].map(({timeout}) =>
+            timeout === undefined ? AWAKE_WITHOUT_CLOCK_MS : timeout - now + AWAKE_AFTER_END_MS);
+        if (now < this._moveTravelsUntil)
+            waits.push(Math.min(this._moveTravelsUntil - now, AWAKE_WITHOUT_CLOCK_MS));
+        if (this.isConnectionLost)
+            waits.push(AWAKE_WITHOUT_CLOCK_MS);
+        voxmate.system.stayAwake(Math.max(0, ...waits));
+    }
+
+    private stayAwakeDuring(turn: CancellationToken): DeregisterFunction {
+        this._openTurns.add(turn);
+        this.stayAwakeForTheMatch();
+        const stopFollowing = turn.onTimeLimitChange(() => this.stayAwakeForTheMatch());
+        return () => {
+            stopFollowing();
+            this._openTurns.delete(turn);
+            this._moveTravelsUntil = this.isConnectionLost ? Infinity : currentTimeMillis() + MOVE_TRAVELS_MS;
+            this.stayAwakeForTheMatch();
+        };
+    }
+
+    protected override onConnectionChange() {
+        const now = currentTimeMillis();
+        if (now < this._moveTravelsUntil)
+            this._moveTravelsUntil = this.isConnectionLost ? Infinity : now + MOVE_TRAVELS_MS;
+        this.stayAwakeForTheMatch();
+    }
+
     protected async registerPlayerAction<T>(cancel: CancellationToken, task: Promise<T>): Promise<T | undefined> {
         const stopTicking = this.tickTowardsEnd(cancel);
+        const letSleep = this.stayAwakeDuring(cancel);
         try {
             const outcome = await this.withCancellation(cancel, task);
             return outcome.cancelled === true ? undefined : outcome.result;
         } finally {
             stopTicking();
+            letSleep();
         }
     }
 

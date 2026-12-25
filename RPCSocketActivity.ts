@@ -99,6 +99,7 @@ export interface RPCSocketOptions {
 export abstract class RPCSocketActivity<T = any> extends RichActivity<T> {
 
     protected readonly beatMs: number = BEAT_MS;
+    protected readonly tellsInterruptions: boolean = false;
 
     private _client: RpcClient | null = null;
     private _isConnectionLost = false;
@@ -165,6 +166,7 @@ export abstract class RPCSocketActivity<T = any> extends RichActivity<T> {
                 headers: headers
             },
             beatMs: this.beatMs,
+            tellsInterruptions: this.tellsInterruptions,
             events: events,
             methods: methods,
             onLink: (link) => this.followLink(link),
@@ -175,6 +177,7 @@ export abstract class RPCSocketActivity<T = any> extends RichActivity<T> {
     private followLink(link: RpcLink) {
         this._keepLossQuiet();
         this._isConnectionLost = link === "lost";
+        this.onConnectionChange();
         if (this._isConnectionLost)
             this._keepLossQuiet = this.setTimeout(() => this.tellAboutConnection(), LOSS_TOLD_AFTER_MS);
         else this.tellAboutConnection();
@@ -187,6 +190,9 @@ export abstract class RPCSocketActivity<T = any> extends RichActivity<T> {
             this._hasToldLoss = this._isConnectionLost;
             await this.tellAside(this._isConnectionLost ? "No connection. Trying again." : "Connected again.");
         });
+    }
+
+    protected onConnectionChange() {
     }
 
     protected get isConnectionLost(): boolean {

@@ -59,6 +59,7 @@ export type RpcLink = "lost" | "back";
 export type RpcConnectRequest = {
     readonly target: SocketTarget;
     readonly beatMs: number;
+    readonly tellsInterruptions?: boolean;
     readonly events: { [channel: string]: RpcEventHandler[] };
     readonly methods: { [method: string]: RpcMethodHandler };
     readonly onLink?: (link: RpcLink) => void;
@@ -89,6 +90,7 @@ const RETRY_DELAYS_MS = [0, 1_000, 2_000, 4_000, 5_000];
 const STEADY_AFTER_MS = 5_000;
 const REMEMBERED_ANSWERS = 5;
 const BEAT = {text: `{"protocol":"ping"}`, reply: `{"protocol":"pong"}`};
+const INTERRUPTION = {begins: `{"protocol":"away"}`, ends: `{"protocol":"back"}`};
 
 class Question extends ControllablePromise<boolean> implements CancellationToken {
 
@@ -183,7 +185,10 @@ class RpcConnection implements RpcClient {
                 "X-Session-Beat": String(this.request.beatMs),
                 ...(this._wasConnected ? {"X-Session-Seen": String(this._seen)} : {})
             },
-            beat: {...BEAT, everyMs: this.request.beatMs}
+            options: {
+                beat: {...BEAT, everyMs: this.request.beatMs},
+                ...(this.request.tellsInterruptions ? {interruption: INTERRUPTION} : {})
+            }
         }, {
             onSocketMessage: (message) => ifCurrent(() => this.receive(message)),
             onSocketError: (error) => ifCurrent(() => this.loseSocket(error)),

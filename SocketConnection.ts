@@ -1,4 +1,4 @@
-import voxmate, {ISocketBeat, ISocketEvent, ISocketInfo, SocketEventKind, SocketId, SocketState} from "@voxmate/voxmate";
+import voxmate, {ISocketEvent, ISocketInfo, ISocketOptions, SocketEventKind, SocketId, SocketState} from "@voxmate/voxmate";
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import type {Activity} from "./orc";
 
@@ -25,7 +25,7 @@ export class UnableToConnectSocketError extends SocketError {
 export type SocketTarget = {
     readonly url: string;
     readonly headers: { [header: string]: string };
-    readonly beat?: ISocketBeat;
+    readonly options?: ISocketOptions;
 };
 
 export type SocketOwner = Pick<Activity, "bindContext">;
@@ -50,7 +50,7 @@ export class SocketConnection {
             await owner.bindContext(() => {
                 this.handleSocketEvent(info, evt);
             });
-        }, target.beat ? {beat: target.beat} : {});
+        }, target.options ?? {});
     }
 
     private transitionToClosed(criticalError?: Error, code: number = GOING_AWAY): boolean {
