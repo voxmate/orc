@@ -135,7 +135,8 @@ class RpcConnection implements RpcClient {
     private _failedAttempts = 0;
     private _isOnline = false;
     private _wasConnected = false;
-    private _isLoadingState = 0;
+    private _stateLoads = 0;
+    private _isLoadingState = false;
     private _seen = 0;
     private _awayLimitMs = 0;
     private _lostAt: number | null = null;
@@ -315,28 +316,28 @@ class RpcConnection implements RpcClient {
             if (answer)
                 this.send(answer);
 
-        if (this._isReady && this._isLoadingState === 0)
+        if (this._isReady && !this._isLoadingState)
             this.send({protocol: "ready"});
     }
 
     private async loadStateAgain() {
+        const load = ++this._stateLoads;
+        this._isLoadingState = true;
         for (const call of this._calls.values())
             call.waitsForState = true;
 
-        this._isLoadingState++;
         try {
             await this.request.synchronize?.();
         } catch (e) {
-            if (this._terminated === null)
+            if (this._terminated === null && load === this._stateLoads)
                 this.owner.endWithError(e);
             return;
-        } finally {
-            this._isLoadingState--;
         }
 
-        if (this._isLoadingState > 0)
+        if (load !== this._stateLoads)
             return;
 
+        this._isLoadingState = false;
         for (const call of this._calls.values())
             call.waitsForState = false;
         if (this._isOnline)
@@ -484,7 +485,7 @@ class RpcConnection implements RpcClient {
             return;
 
         this._isReady = true;
-        if (this._isLoadingState === 0)
+        if (!this._isLoadingState)
             this.send({protocol: "ready"});
     }
 
