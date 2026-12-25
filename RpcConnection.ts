@@ -86,7 +86,7 @@ export type RpcOwner = Pick<Activity,
 
 const ATTEMPT_PATIENCE_MS = 8_000;
 const RETRY_DELAYS_MS = [0, 1_000, 2_000, 4_000, 5_000];
-const REMEMBERED_ANSWERS = 20;
+const REMEMBERED_ANSWERS = 5;
 const BEAT = {text: `{"protocol":"ping"}`, reply: `{"protocol":"pong"}`};
 
 class Question extends ControllablePromise<boolean> implements CancellationToken {
@@ -310,6 +310,10 @@ class RpcConnection implements RpcClient {
         for (const [callNumber, call] of this._calls)
             if (!call.waitsForState)
                 this.sendCall(callNumber, call);
+
+        for (const {answer} of this._questions.values())
+            if (answer)
+                this.send(answer);
 
         if (this._isReady && this._isLoadingState === 0)
             this.send({protocol: "ready"});
