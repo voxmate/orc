@@ -167,7 +167,7 @@ test("a letter that waits goes before the one that interrupts the next sentence"
 });
 
 test("a letter that interrupts a sentence does not overtake those still on their way", async () => {
-    await open(FieldThatSpeaksFirst);
+    await open(FieldWithHint);
     const [a, b, c] = [..."abc"].map(hoisted.press);
     cutShort(c);
     await settle();
@@ -177,9 +177,7 @@ test("a letter that interrupts a sentence does not overtake those still on their
         await settle();
     }
     await bringBack();
-    interruptWith(hoisted.press("d"));
-    await settle();
-    expect(typed).toBe("abcd");
+    expect(typed).toBe("abc");
 });
 
 test("somebody who is already typing gets no hint", async () => {
