@@ -56,14 +56,14 @@ describe("an action that needs a permission", () => {
         expect(activity.said).toEqual([]);
     });
 
-    test("doesn't run after a no, and says so", async () => {
+    test("doesn't run after a no, and says so and how to be asked again", async () => {
         sdk.permissions.request.mockResolvedValue(false);
         const activity = makeActivity();
 
         expect(await activity.copy()).toBe(false);
 
         expect(sdk.system.copyToClipboard).not.toHaveBeenCalled();
-        expect(activity.said).toEqual(["News can't use the clipboard because you didn't allow it."]);
+        expect(activity.said).toEqual(["News can't use the clipboard because you didn't allow it. Open News again to be asked again."]);
     });
 
     test("doesn't run when the voxlet never declared the permission", async () => {
@@ -73,6 +73,6 @@ describe("an action that needs a permission", () => {
         expect(await activity.copy()).toBe(false);
 
         expect(sdk.system.copyToClipboard).not.toHaveBeenCalled();
-        expect(activity.said).toHaveLength(1);
+        expect(activity.said).toEqual(["News can't use the clipboard because you didn't allow it."]);
     });
 });

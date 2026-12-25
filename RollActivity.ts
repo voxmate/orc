@@ -363,10 +363,10 @@ export abstract class RollActivity<T = any> extends Activity<T> {
     // A gated action the user refused is an answer, not a crash. Naming the action back in the
     // words the consent question used tells the user what just did not happen, and the activity
     // carries on. Anything that is not a denial keeps travelling.
-    protected async speakPermissionDenial(e: PermissionDenial): Promise<void> {
+    protected async speakPermissionDenial(e: PermissionDenial, isAskedAgainNextTime = false): Promise<void> {
         voxmate.system.telemetry.error(`Denied grant ${e.permission}`);
         this.sound(Sound.Bad);
-        await this.sayDynamicInfo(permissionDeniedSentence(e));
+        await this.sayDynamicInfo(permissionDeniedSentence(e, isAskedAgainNextTime));
     }
 
     // With a permission, the user is asked for it now, unless the voxlet already has it. A voxlet
@@ -374,7 +374,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
     protected async attemptGatedAction(action: () => Promise<void> | void, permission?: VoxletPermission): Promise<boolean> {
         try {
             if (permission && !await this.wrap(voxmate.permissions.request(permission))) {
-                await this.speakPermissionDenial({permission});
+                await this.speakPermissionDenial({permission}, true);
                 return false;
             }
             await action();
