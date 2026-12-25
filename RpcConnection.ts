@@ -144,6 +144,7 @@ class RpcConnection implements RpcClient {
     private _latestError = "Unknown Error";
     private _refusal: IRPCEndMessage | null = null;
     private _terminated: { readonly reason: string } | null = null;
+    private _attemptedAt = 0;
     private _clearPatience: DeregisterFunction = () => undefined;
 
     constructor(private readonly owner: RpcOwner, private readonly request: RpcConnectRequest) {
@@ -164,6 +165,7 @@ class RpcConnection implements RpcClient {
             return;
 
         const attempt = ++this._attempt;
+        this._attemptedAt = currentTimeMillis();
         const ifCurrent = (action: () => void) => {
             if (attempt === this._attempt && this._terminated === null && !this.owner.ended)
                 action();
@@ -220,8 +222,9 @@ class RpcConnection implements RpcClient {
         }
 
         const delay = RETRY_DELAYS_MS[Math.min(this._failedAttempts, RETRY_DELAYS_MS.length - 1)];
+        const alreadyWaited = currentTimeMillis() - this._attemptedAt;
         this._failedAttempts++;
-        this.owner.setTimeout(() => this.openSocket(), delay);
+        this.owner.setTimeout(() => this.openSocket(), Math.max(0, delay - alreadyWaited));
     }
 
     private terminate(reason: string) {
