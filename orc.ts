@@ -455,7 +455,7 @@ export class Orchestrator {
     }
 
     keepPlaceOf(ui: UserInput, returnsAs: number) {
-        this._returning.push({...ui, isInterrupt: false}, ...this.getTopActivity()?.takeInputsAfter(ui) ?? []);
+        this._returning.push({...ui, isInterrupt: false}, ...this.getTopActivity()?.takeInputsAfter(ui.sequence) ?? []);
         this._returnsAs.add(returnsAs);
     }
 
@@ -1635,8 +1635,8 @@ export abstract class Activity<T = any> {
         return this._inputs.input(ui);
     }
 
-    takeInputsAfter(ui: UserInput): UserInput[] {
-        return this._inputs.takeQueuedAfter(ui);
+    takeInputsAfter(sequence: number): UserInput[] {
+        return this._inputs.takeQueuedAfter(sequence);
     }
 
     takeEarliestInput(ui: UserInput): UserInput {

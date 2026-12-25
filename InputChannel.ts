@@ -85,8 +85,8 @@ export class InputChannel {
         this.openedAt = Date.now();
     }
 
-    takeQueuedAfter(ui: UserInput): UserInput[] {
-        const isLater = (queued: UserInput) => queued.sequence > ui.sequence;
+    takeQueuedAfter(sequence: number): UserInput[] {
+        const isLater = (queued: UserInput) => queued.sequence > sequence;
         const later = this.queued.filter(isLater);
         this.queued = this.queued.filter(queued => !isLater(queued));
         return later;
