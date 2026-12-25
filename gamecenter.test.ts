@@ -41,6 +41,7 @@ const hoisted = vi.hoisted(() => {
 
 import {Activity, Orchestrator} from "./orc";
 import {
+    describeEnding,
     GameCenterServiceLauncher,
     IGameCenterPlayLaunch,
     IGameCenterServiceLaunch,
@@ -147,4 +148,21 @@ describe("GameCenterServiceLauncher", () => {
         expect(await new TestLauncher("tictactoe", {action: "setup"}, stubOrchestrator()).run()).toBe(true);
         expect(await new TestLauncher("tictactoe", {action: "check-setup"}, stubOrchestrator()).run()).toBe(true);
     });
+});
+
+test.each([
+    [true, "played", "You won."],
+    [false, "played", "You lost."],
+    [null, "played", "It was a draw."],
+    [true, "out-of-time", "You won because Bob ran out of time."],
+    [false, "out-of-time", "You lost because you ran out of time."],
+    [true, "left", "You won because Bob left the game."],
+    [false, "left", "You lost because you left the game."],
+    [true, "stayed-away", "You won because Bob did not come back."],
+    [false, "stayed-away", "You lost because you were away for too long."],
+    [null, "called-off", "The game was called off. Nobody won."],
+    [null, "never-began", "The game was called off before it began."],
+    [true, undefined, "You won."],
+] as const)("a match that ended with %s and %s reads: %s", (hasWon, ending, sentence) => {
+    expect(describeEnding(hasWon, ending, "Bob")).toBe(sentence);
 });

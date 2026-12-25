@@ -27,6 +27,10 @@ function declaredOn(target: any, prop: string): { [key: string]: any } {
     return target[prop];
 }
 
+function ownDeclarations(node: any, prop: string): { [key: string]: any } {
+    return node.hasOwnProperty(prop) ? node[prop] : {};
+}
+
 /*
     @subscribe / @clientRPC decorate prototype methods, so their declarations live on the
     prototype chain. Walking it at connect time is the one place they are ever read.
@@ -37,7 +41,7 @@ function subscribedChannels(instance: any): { [channel: string]: DecoratedHandle
 
     let node = Object.getPrototypeOf(instance);
     while (node) {
-        const declared = node[EVENTS_PROPERTY] || {};
+        const declared = ownDeclarations(node, EVENTS_PROPERTY);
         for (const channel in declared)
             channels[channel] = [...(channels[channel] ?? []), ...declared[channel]];
         node = Object.getPrototypeOf(node);
@@ -52,7 +56,7 @@ function servedMethods(instance: any): { [method: string]: DecoratedHandler } {
 
     let node = Object.getPrototypeOf(instance);
     while (node) {
-        const declared = node[CLIENT_RPC_PROPERTY] || {};
+        const declared = ownDeclarations(node, CLIENT_RPC_PROPERTY);
         for (const method in declared)
             if (!methods.hasOwnProperty(method))     // the nearest prototype wins
                 methods[method] = declared[method];

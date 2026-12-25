@@ -90,6 +90,7 @@ const hoisted = vi.hoisted(() => {
             sockets.length = 0;
             voxmate.system.telemetry.error.mockClear();
             voxmate.audio.say.mockClear();
+            voxmate.audio.sound.mockClear();
         },
         restoreGlobal: () => {
             if (hadVoxmate)
@@ -100,12 +101,14 @@ const hoisted = vi.hoisted(() => {
     };
 });
 
-import {SocketEventKind, SocketState} from "@voxmate/voxmate";
+import {SocketEventKind, SocketState, Sound} from "@voxmate/voxmate";
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {Activity, Orchestrator} from "./orc";
 import {TaskQueue} from "./RichActivity";
-import {RPCConnectionLost, RPCRefused, RPCSocketActivity, RPCSocketOptions, subscribe} from "./RPCSocketActivity";
-import {CancellationToken} from "./RPCUtility";
+import {clientRPC, RPCConnectionLost, RPCRefused, RPCSocketActivity, RPCSocketOptions, subscribe} from "./RPCSocketActivity";
+import {CancellationToken, GameRoomStatus} from "./RPCUtility";
+import {GameRoomActivity} from "./GameRoomActivity";
+import {GameRoomResult, leaveMatch} from "./gamecenter";
 import {connectRpc, RpcConnectRequest} from "./RpcConnection";
 import {ISocketPacketHandler, SocketConnection, SocketError, UnableToConnectSocketError} from "./SocketConnection";
 import {flushMicrotasks} from "./testHelpers";
@@ -984,5 +987,121 @@ describe("what the user hears about the connection", () => {
         await vi.advanceTimersByTimeAsync(50);
         expect(spoken()).toEqual(["You are now connected on another phone."]);
         expect(activity.ended).toBe(true);
+    });
+});
+
+describe("a match", () => {
+
+    class ProbeGame extends GameRoomActivity {
+        readonly abandoned = new ControllablePromise<void>();
+        readonly turn = new ControllablePromise<string>();
+
+        override async makePlayingActivity(): Promise<Activity> {
+            const {abandoned} = this;
+            return new class extends Activity {
+                protected async run() {
+                    await abandoned;
+                    throw GameRoomActivity.AbandonGame;
+                }
+            }();
+        }
+
+        async move(cancel: CancellationToken): Promise<string | undefined> {
+            return await this.registerPlayerAction(cancel, this.turn);
+        }
+    }
+
+    clientRPC("move", false)(ProbeGame.prototype, "move");
+
+    async function startMatch(status = GameRoomStatus.Playing) {
+        vi.useFakeTimers();
+        const game = new ProbeGame("wss://platform.voxmate.com/b/fourcolors@main/ws/fourcolors/m", "fourcolors", "m");
+        let result: GameRoomResult | undefined;
+        const over = startActivity(game).then(found => result = found);
+        await flushMicrotasks();
+        const [first] = hoisted.sockets;
+        await emitOpenAndInit(first);
+        const [question] = framesOn(first);
+        expect(question).toMatchObject({protocol: "rpc", method: "getRoomStatus"});
+        await receive(first, {protocol: "response", requestId: question.requestId, data: status});
+        await vi.advanceTimersByTimeAsync(5);
+        return {game, first, over, resultNow: () => result};
+    }
+
+    const sounds = () => hoisted.voxmate.audio.sound.mock.calls.map(([sound]: any[]) => sound);
+
+    test("tells the room when the player leaves, and does not go before the room has heard it", async () => {
+        const {game, first, over, resultNow} = await startMatch();
+        game.abandoned.resolve();
+        await vi.advanceTimersByTimeAsync(1_000);
+        const leave = framesOn(first).find(frame => frame.method === "leave");
+        expect([leave.protocol, resultNow(), first.closed]).toEqual(["rpc", undefined, false]);
+
+        await receive(first, {protocol: "response", requestId: leave.requestId, data: true});
+        await vi.advanceTimersByTimeAsync(5);
+        expect(await over).toBe("abandon");
+        expect(first.closedWith).toBe(1000);
+    });
+
+    test("lets the player go after three seconds when the room does not answer", async () => {
+        const {game, first, resultNow} = await startMatch();
+        await emit(first, SocketEventKind.Error, {error: "gone"});
+        game.abandoned.resolve();
+        await vi.advanceTimersByTimeAsync(2_900);
+        expect(resultNow()).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(200);
+        expect(resultNow()).toBe("abandon");
+    });
+
+    test("ends with what the room says, after its last sentences", async () => {
+        const {first, over} = await startMatch();
+        await receive(first, {protocol: "event", seq: 1, channel: "info", data: "Bob left the game."});
+        await receive(first, {protocol: "event", seq: 2, channel: "info", data: "Congratulations, you won!"});
+        await receive(first, {protocol: "event", seq: 3, channel: "roomStatus", data: GameRoomStatus.GameOver});
+        await receive(first, {protocol: "event", seq: 4, channel: "roomClosing", data: "left"});
+        await vi.advanceTimersByTimeAsync(50);
+        expect(await over).toBe("left");
+        expect(spoken()).toEqual(["Bob left the game.", "Congratulations, you won!", "Game over"]);
+    });
+
+    test("says that the game could not wait when there is no way back", async () => {
+        const {first, resultNow} = await startMatch();
+        await emit(first, SocketEventKind.Error, {error: "gone"});
+        await vi.advanceTimersByTimeAsync(AWAY_LIMIT_MS + 15_000);
+        expect(resultNow()).toBe("lost");
+        expect(spoken()).toEqual(["No connection. Trying again.", "There is still no connection. The game could not wait any longer."]);
+    });
+
+    test("ticks towards the end of the time that is really left", async () => {
+        const {game, first} = await startMatch();
+        const ask = (timeout?: number) => receive(first, {protocol: "rpc", requestId: "q1", method: "move", data: null, timeout});
+        await ask(30_000);
+        await vi.advanceTimersByTimeAsync(10_500);
+        expect(sounds()).toEqual([Sound.Tick]);
+
+        await ask();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(sounds()).toEqual([Sound.Tick, Sound.StopSounds]);
+
+        await ask(12_000);
+        await vi.advanceTimersByTimeAsync(2_500);
+        expect(sounds()).toEqual([Sound.Tick, Sound.StopSounds, Sound.TickFast]);
+        game.turn.resolve("e4");
+        await vi.advanceTimersByTimeAsync(5);
+        expect(sounds()).toEqual([Sound.Tick, Sound.StopSounds, Sound.TickFast, Sound.StopSounds]);
+        expect(framesOn(first).pop()).toEqual({protocol: "response", requestId: "q1", data: "e4"});
+    });
+
+    test("can be left from outside the room, with the ticket", async () => {
+        const owner = createStubOwner();
+        const leaving = leaveMatch(owner, "fourcolors", {action: "play", server: CHAT, roomId: "m", matchTicket: "a.b.c"});
+        const [sock] = hoisted.sockets;
+        expect(sock.headers).toMatchObject({Service: "fourcolors", "Service-Room-Id": "m", "X-Match-Ticket": "a.b.c"});
+        await emitOpenAndInit(sock);
+        const [leave] = framesOn(sock);
+        expect(leave).toMatchObject({protocol: "rpc", method: "leave"});
+        await receive(sock, {protocol: "response", requestId: leave.requestId, data: true});
+        await leaving;
+        expect(sock.closedWith).toBe(1000);
     });
 });
