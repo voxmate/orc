@@ -93,8 +93,7 @@ export function isPermissionDenied(e: any): e is PermissionDenial {
 }
 
 // The consent vocabulary: the same action phrases system:boot asks the grant question with, so
-// the refusal names the action in the words the user answered. No settings pointer — nothing
-// can un-deny a grant yet.
+// the refusal names the action in the words the user answered.
 const DENIED_ACTIONS: IDict<string> = {
     "microphone": "use the microphone",
     "camera": "use the camera",
@@ -118,7 +117,7 @@ export function isSecretPermissionDenied(e: any): boolean {
     return typeof e.permission === "string" && (e.permission === "secret" || e.permission.startsWith("secret:"));
 }
 
-export function permissionDeniedSentence(e: PermissionDenial): string {
+export function permissionDeniedSentence(e: PermissionDenial, isAskedAgainNextTime = false): string {
     let action: string;
     if (e.permission && e.permission.startsWith("secret:")) {
         const rest = e.permission.slice("secret:".length);
@@ -131,9 +130,9 @@ export function permissionDeniedSentence(e: PermissionDenial): string {
     } else {
         action = (e.permission && DENIED_ACTIONS[e.permission]) || "do that";
     }
-    const manifestName = voxmate.system.reflection.getVoxletManifest().name;
-    const subject = manifestName && manifestName.trim().length > 0 ? manifestName.trim() : "This app";
-    return `${subject} can't ${action} because you didn't allow it.`;
+    const name = voxmate.system.reflection.getVoxletManifest().name?.trim();
+    const refusal = `${name || "This app"} can't ${action} because you didn't allow it.`;
+    return isAskedAgainNextTime ? `${refusal} Open ${name || "it"} again to be asked again.` : refusal;
 }
 
 interface Link {
