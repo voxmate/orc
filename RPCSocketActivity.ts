@@ -1,4 +1,4 @@
-import {Sound} from "@voxmate/voxmate";
+import {DeregisterFunction, Sound} from "@voxmate/voxmate";
 import {RichActivity} from "./RichActivity";
 import {
     connectRpc,
@@ -6,14 +6,18 @@ import {
     RpcConnectRequest,
     RpcEventHandler,
     RpcFault,
-    RpcMethodHandler
+    RpcLink,
+    RpcMethodHandler,
+    RPCRefused
 } from "./RpcConnection";
 
-export {RPCConnectionLost, RPCError, RPCProtocolError, SocketUpgradeFail} from "./RpcConnection";
+export {RPCConnectionLost, RPCError, RPCRefused} from "./RpcConnection";
 
 const EVENTS_PROPERTY = "___voxmate_rpc_events";
 const CLIENT_RPC_PROPERTY = "___voxmate_rpc_client";
 const blockingProperty = Symbol("blocking");
+const LOSS_TOLD_AFTER_MS = 3_000;
+const BEAT_MS = 15_000;
 
 type DecoratedHandler = ((...args: any[]) => any) & { [blockingProperty]?: boolean };
 
@@ -90,7 +94,12 @@ export interface RPCSocketOptions {
  */
 export abstract class RPCSocketActivity<T = any> extends RichActivity<T> {
 
+    protected readonly beatMs: number = BEAT_MS;
+
     private _client: RpcClient | null = null;
+    private _isConnectionLost = false;
+    private _hasToldLoss = false;
+    private _keepLossQuiet: DeregisterFunction = () => undefined;
 
     // noinspection TypeScriptAbstractClassConstructorCanBeMadeProtected
     constructor(
@@ -151,23 +160,61 @@ export abstract class RPCSocketActivity<T = any> extends RichActivity<T> {
                 url: url,
                 headers: headers
             },
+            beatMs: this.beatMs,
             events: events,
-            methods: methods
+            methods: methods,
+            onLink: (link) => this.followLink(link),
+            synchronize: () => this.synchronize()
         };
     }
 
-    private announceFault(fault: RpcFault) {
+    private followLink(link: RpcLink) {
+        this._keepLossQuiet();
+        this._isConnectionLost = link === "lost";
+        if (this._isConnectionLost)
+            this._keepLossQuiet = this.setTimeout(() => this.tellAboutConnection(), LOSS_TOLD_AFTER_MS);
+        else this.tellAboutConnection();
+    }
+
+    private tellAboutConnection() {
+        this._client?.afterEvents(async () => {
+            if (this._hasToldLoss === this._isConnectionLost)
+                return;
+            this._hasToldLoss = this._isConnectionLost;
+            await this.tellAside(this._isConnectionLost ? "No connection. Trying again." : "Connected again.");
+        });
+    }
+
+    protected async tellAside(sentence: string): Promise<void> {
+        await this.runSubActivityInIsolation(async (activity) => {
+            await activity.sayDynamicInfo(sentence);
+            activity.poke();
+        });
+    }
+
+    protected sentenceForFault(fault: RpcFault): string | undefined {
+        return fault.kind === "lost" ? "There is still no connection." : fault.message;
+    }
+
+    protected resultOfFault(_fault: RpcFault): T | undefined {
+        return undefined;
+    }
+
+    private concludeAfterFault(fault: RpcFault) {
         if (this.ended)
             return;
 
         this.setTimeout(async () => {
-            await this.runSubActivityInIsolation(async (activity) => {
-                await activity.sayInfo(fault.kind === "closed"
-                    ? "Server closed the connection"
-                    : "Encountered an Error");
-            });
-            this.end(undefined);
+            const sentence = this.sentenceForFault(fault);
+            if (sentence)
+                await this.runSubActivityInIsolation(async (activity) => {
+                    await activity.sayDynamicInfo(sentence);
+                });
+            this.end(this.resultOfFault(fault));
         });
+    }
+
+    protected async synchronize(): Promise<void> {
     }
 
     protected async init(): Promise<void> {
@@ -177,13 +224,18 @@ export abstract class RPCSocketActivity<T = any> extends RichActivity<T> {
             this._client = await connectRpc(this, this.connectRequest());
         } catch (e) {
             this.sound(Sound.Bad);
-            throw e;
+            if (!(e instanceof RPCRefused))
+                throw e;
+            await this.sayDynamicInfo(e.message ?? "You can't join this one.");
+            this.end(undefined);
+            return;
         }
 
         if (this.ended)
             return;
 
-        this.rpc.faulted.then(fault => this.announceFault(fault));
+        this.rpc.faulted.then(fault => this.concludeAfterFault(fault));
+        await this.synchronize();
     }
 
     protected get rpc(): RpcClient {
@@ -193,7 +245,7 @@ export abstract class RPCSocketActivity<T = any> extends RichActivity<T> {
     }
 
     protected async run(): Promise<void | any> {
-        await this.rpc.signalReady();
+        this.rpc.signalReady();
         return await this.runConnected();
     }
 

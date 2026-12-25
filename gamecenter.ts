@@ -1,4 +1,10 @@
 import {Activity, Orchestrator} from "./orc";
+import {connectRpc} from "./RpcConnection";
+import {GameRoomConstants} from "./RPCUtility";
+
+export type MatchEnding = "played" | "out-of-time" | "left" | "stayed-away" | "called-off" | "never-began";
+
+export type GameRoomResult = MatchEnding | "abandon" | "lost";
 
 export interface IGameCenterPlayLaunch {
     action: "play";
@@ -30,6 +36,44 @@ const NOOP = (value: any = true) => new class extends Activity {
         return value;
     }
 };
+
+const LEAVE_BEAT_MS = 5_000;
+
+export async function leaveMatch(owner: Activity, service: string, launch: IGameCenterPlayLaunch): Promise<void> {
+    const room = await connectRpc(owner, {
+        target: {
+            url: launch.server,
+            headers: {
+                "Service": service,
+                "Service-Room-Id": launch.roomId,
+                ...(launch.matchTicket ? {"X-Match-Ticket": launch.matchTicket} : {})
+            }
+        },
+        beatMs: LEAVE_BEAT_MS,
+        events: {},
+        methods: {}
+    });
+    await room.call(GameRoomConstants.leave);
+    room.close();
+}
+
+export function describeEnding(hasWon: boolean | null, ending: MatchEnding | undefined, opponents: string): string {
+    switch (ending) {
+        case "out-of-time":
+            return hasWon ? `You won because ${opponents} ran out of time.` : "You lost because you ran out of time.";
+        case "left":
+            return hasWon ? `You won because ${opponents} left the game.` : "You lost because you left the game.";
+        case "stayed-away":
+            return hasWon ? `You won because ${opponents} did not come back.` : "You lost because you were away for too long.";
+        case "called-off":
+            return "The game was called off. Nobody won.";
+        case "never-began":
+            return "The game was called off before it began.";
+    }
+    if (hasWon === null)
+        return "It was a draw.";
+    return hasWon ? "You won." : "You lost.";
+}
 
 export interface IGameCenterServiceResult<T = any> {
     ident: string;

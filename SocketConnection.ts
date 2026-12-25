@@ -1,6 +1,6 @@
-import voxmate, {ISocketEvent, ISocketInfo, SocketEventKind, SocketId, SocketState} from "@voxmate/voxmate";
+import voxmate, {ISocketBeat, ISocketEvent, ISocketInfo, SocketEventKind, SocketId, SocketState} from "@voxmate/voxmate";
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
-import {Activity} from "./orc";
+import type {Activity} from "./orc";
 
 export interface ISocketPacketHandler {
     onSocketMessage(message: string): void;
@@ -25,7 +25,13 @@ export class UnableToConnectSocketError extends SocketError {
 export type SocketTarget = {
     readonly url: string;
     readonly headers: { [header: string]: string };
+    readonly beat?: ISocketBeat;
 };
+
+export type SocketOwner = Pick<Activity, "bindContext">;
+
+export const LEFT_ON_PURPOSE = 1000;
+export const GOING_AWAY = 1001;
 
 type SocketPhase =
     | { readonly kind: "connecting" }
@@ -36,20 +42,18 @@ export class SocketConnection {
     private readonly _socketId: SocketId;
     private readonly _openedSuccessfully = new ControllablePromise<boolean>();
 
-    private _handler: ISocketPacketHandler;
     private _phase: SocketPhase = {kind: "connecting"};
     private _latestError: string = "Unknown Error";
 
-    constructor(owner: Activity, target: SocketTarget, handler: ISocketPacketHandler) {
-        this._handler = handler;
+    constructor(owner: SocketOwner, target: SocketTarget, private readonly _handler: ISocketPacketHandler) {
         this._socketId = voxmate.sockets.openSocket(target.url, [], target.headers, async (info, evt) => {
             await owner.bindContext(() => {
                 this.handleSocketEvent(info, evt);
             });
-        });
+        }, target.beat ? {beat: target.beat} : {});
     }
 
-    private transitionToClosed(criticalError?: Error): boolean {
+    private transitionToClosed(criticalError?: Error, code: number = GOING_AWAY): boolean {
         if (this._phase.kind === "closed") {
             if (criticalError && !this._phase.criticalError)
                 this._phase = {kind: "closed", criticalError};
@@ -58,7 +62,7 @@ export class SocketConnection {
 
         this._phase = criticalError ? {kind: "closed", criticalError} : {kind: "closed"};
         this._openedSuccessfully.resolve(false);
-        voxmate.sockets.closeSocket(this._socketId);
+        voxmate.sockets.closeSocket(this._socketId, code);
         return true;
     }
 
@@ -120,10 +124,6 @@ export class SocketConnection {
         return this._phase.kind === "open";
     }
 
-    get socketId(): SocketId {
-        return this._socketId;
-    }
-
     get state(): SocketState {
         switch (this._phase.kind) {
             case "connecting":
@@ -146,11 +146,6 @@ export class SocketConnection {
         return opened;
     }
 
-    async replaceHandler(handler: ISocketPacketHandler) {
-        this.assertNoCriticalError();
-        this._handler = handler;
-    }
-
     async sendTextMessage(text: string) {
         this.assertNoCriticalError();
         if (this._phase.kind !== "open")
@@ -159,7 +154,7 @@ export class SocketConnection {
         voxmate.sockets.sendData(this._socketId, text);
     }
 
-    close() {
-        this.transitionToClosed();
+    close(code: number = GOING_AWAY) {
+        this.transitionToClosed(undefined, code);
     }
 }

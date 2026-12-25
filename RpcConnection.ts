@@ -1,9 +1,11 @@
 import voxmate, {DeregisterFunction} from "@voxmate/voxmate";
 import {ControllablePromise, currentTimeMillis} from "@voxmate/voxmate/utility/common";
-import {Activity} from "./orc";
+import {makeGloballyUniqueIdentifier} from "@voxmate/voxmate/utility/random";
+import type {Activity} from "./orc";
 import {TaskQueue} from "./RichActivity";
 import {
-    ISocketPacketHandler,
+    GOING_AWAY,
+    LEFT_ON_PURPOSE,
     SocketConnection,
     SocketError,
     SocketTarget,
@@ -11,12 +13,15 @@ import {
 } from "./SocketConnection";
 import {
     CancellationToken,
+    IRPCEndMessage,
     IRPCErrorResponse,
     IRPCEventMessage,
+    IRPCInitMessage,
     IRPCMessage,
     IRPCRequest,
     IRPCRequestCancellation,
     IRPCResponse,
+    isRPCEndMessage,
     isRPCErrorResponse,
     isRPCEventMessage,
     isRPCInitMessage,
@@ -31,15 +36,9 @@ export class RPCError extends SocketError {
 export class RPCConnectionLost extends RPCError {
 }
 
-export class RPCProtocolError extends RPCError {
-    constructor(readonly message: string) {
-        super();
-    }
-}
-
-export class SocketUpgradeFail extends RPCError {
-    constructor(readonly message: string) {
-        super();
+export class RPCRefused extends RPCError {
+    constructor(readonly message: string | undefined) {
+        super(message);
     }
 }
 
@@ -51,73 +50,178 @@ export type RpcHandler<TRun> = {
 export type RpcEventHandler = RpcHandler<(data: any) => any>;
 export type RpcMethodHandler = RpcHandler<(cancel: CancellationToken, data: any) => Promise<any>>;
 
-/*
-    Why the connection faulted. The transport reports; deciding what the user hears
-    about it belongs to whoever owns the screen.
- */
-export type RpcFault = {
-    readonly kind: "error" | "closed";
-    readonly detail: string;
-};
+export type RpcFault =
+    | { readonly kind: "lost" }
+    | { readonly kind: "ended"; readonly reason: string; readonly message?: string };
+
+export type RpcLink = "lost" | "back";
 
 export type RpcConnectRequest = {
     readonly target: SocketTarget;
+    readonly beatMs: number;
     readonly events: { [channel: string]: RpcEventHandler[] };
     readonly methods: { [method: string]: RpcMethodHandler };
+    readonly onLink?: (link: RpcLink) => void;
+    readonly synchronize?: () => Promise<void>;
 };
 
-/*
-    A live RPC connection. Socket upgrade, wire framing and task dispatch are the
-    implementation's private business; consumers only ever see calls, events and faults.
- */
 export interface RpcClient {
     call<T = any>(method: string, data?: any): Promise<T>;
 
     on(channel: string, handler: RpcEventHandler): DeregisterFunction;
 
-    signalReady(): Promise<void>;
+    signalReady(): void;
+
+    afterEvents(task: () => Promise<void>): void;
+
+    eventsHandled(): Promise<void>;
+
+    close(): void;
 
     readonly faulted: Promise<RpcFault>;
 }
 
-type RpcTask = {
-    readonly requestId?: string;
-    readonly protocol: "event" | "rpc";
-    readonly handler: RpcEventHandler | RpcMethodHandler;
+export type RpcOwner = Pick<Activity,
+    "ended" | "bindContext" | "race" | "haltIfEnded" | "setTimeout" | "onEnd" | "endWithError" | "isFlowControl">;
+
+const ATTEMPT_PATIENCE_MS = 8_000;
+const RETRY_DELAYS_MS = [0, 1_000, 2_000, 4_000, 5_000];
+const REMEMBERED_ANSWERS = 20;
+const BEAT = {text: `{"protocol":"ping"}`, reply: `{"protocol":"pong"}`};
+
+class Question extends ControllablePromise<boolean> implements CancellationToken {
+
+    answer: IRPCResponse | null = null;
+    timeout?: number;
+    private readonly _listeners = new Set<() => void>();
+
+    constructor(timeLimitMs: number | undefined) {
+        super();
+        this.limitTime(timeLimitMs);
+    }
+
+    limitTime(timeLimitMs: number | undefined) {
+        this.timeout = timeLimitMs === undefined ? undefined : currentTimeMillis() + timeLimitMs;
+        for (const listener of [...this._listeners])
+            listener();
+    }
+
+    onTimeLimitChange(handler: () => void): DeregisterFunction {
+        this._listeners.add(handler);
+        return () => this._listeners.delete(handler);
+    }
+}
+
+type PendingCall = {
+    readonly method: string;
     readonly data: any;
+    readonly outcome: ControllablePromise<any>;
+    waitsForState: boolean;
 };
 
-class RpcConnection implements RpcClient, ISocketPacketHandler {
+class RpcConnection implements RpcClient {
 
-    private readonly _events: { [channel: string]: RpcEventHandler[] };
-    private readonly _methods: { [method: string]: RpcMethodHandler };
+    private readonly _events: { [channel: string]: RpcEventHandler[] } = {};
+    private readonly _calls = new Map<number, PendingCall>();
+    private readonly _questions = new Map<string, Question>();
 
-    private readonly _requests: { [requestId: string]: ControllablePromise<any> } = {};
-    private readonly _cancellations: { [requestId: string]: ControllablePromise<boolean> } = {};
-
+    private readonly _sessionId = makeGloballyUniqueIdentifier();
     private readonly _fault = new ControllablePromise<RpcFault>();
-    private readonly _connected = new ControllablePromise<string | null>();
-    private readonly _blockingTasks: TaskQueue<RpcTask>;
+    private readonly _connected = new ControllablePromise<boolean>();
+    private readonly _blockingTasks: TaskQueue<() => Promise<void>>;
 
-    private _requestId = 1;
-    private readonly _socket: SocketConnection;
-    private _readySent = false;
+    private _socket: SocketConnection | null = null;
+    private _attempt = 0;
+    private _failedAttempts = 0;
+    private _isOnline = false;
+    private _wasConnected = false;
+    private _isLoadingState = 0;
+    private _seen = 0;
+    private _awayLimitMs = 0;
+    private _lostAt: number | null = null;
+    private _lastCall = 0;
+    private _isReady = false;
+    private _latestError = "Unknown Error";
+    private _refusal: IRPCEndMessage | null = null;
     private _terminated: { readonly reason: string } | null = null;
+    private _clearPatience: DeregisterFunction = () => undefined;
 
-    constructor(private readonly owner: Activity, request: RpcConnectRequest) {
-        this._events = {};
+    constructor(private readonly owner: RpcOwner, private readonly request: RpcConnectRequest) {
         for (const channel in request.events)
             this._events[channel] = [...request.events[channel]];
-        this._methods = {...request.methods};
 
-        this._blockingTasks = new TaskQueue<RpcTask>(owner, (task) => this.runTask(task));
+        this._blockingTasks = new TaskQueue(owner, (task) => task());
         this._blockingTasks.start();
-
-        this._socket = new SocketConnection(owner, request.target, this);
+        this.openSocket();
     }
 
     get faulted(): Promise<RpcFault> {
         return this._fault;
+    }
+
+    private openSocket() {
+        if (this._terminated !== null || this.owner.ended)
+            return;
+
+        const attempt = ++this._attempt;
+        const ifCurrent = (action: () => void) => {
+            if (attempt === this._attempt && this._terminated === null && !this.owner.ended)
+                action();
+        };
+
+        const socket = new SocketConnection(this.owner, {
+            url: this.request.target.url,
+            headers: {
+                ...this.request.target.headers,
+                "X-Session": this._sessionId,
+                "X-Session-Attempt": String(attempt),
+                "X-Session-Beat": String(this.request.beatMs),
+                ...(this._wasConnected ? {"X-Session-Seen": String(this._seen)} : {})
+            },
+            beat: {...BEAT, everyMs: this.request.beatMs}
+        }, {
+            onSocketMessage: (message) => ifCurrent(() => this.receive(message)),
+            onSocketError: (error) => ifCurrent(() => this.loseSocket(error)),
+            onSocketConnectionLoss: () => ifCurrent(() => this.loseSocket("Connection closed"))
+        });
+        this._socket = socket;
+
+        socket.openedSuccessfully().then(
+            (opened) => ifCurrent(() => {
+                if (!opened)
+                    this.loseSocket(socket.latestError);
+            }),
+            () => undefined);
+
+        this._clearPatience = this.owner.setTimeout(
+            () => ifCurrent(() => this.loseSocket("No answer from the server")), ATTEMPT_PATIENCE_MS);
+    }
+
+    private loseSocket(error: string) {
+        this._latestError = error;
+        this._isOnline = false;
+        this._clearPatience();
+        this._socket?.close(GOING_AWAY);
+        this._socket = null;
+        this._attempt++;
+
+        if (!this._wasConnected) {
+            this.terminate(error);
+            return;
+        }
+
+        if (this._lostAt === null) {
+            this._lostAt = currentTimeMillis();
+            this.request.onLink?.("lost");
+        } else if (currentTimeMillis() - this._lostAt >= this._awayLimitMs) {
+            this._fault.resolve({kind: "lost"});
+            this.terminate(error);
+            return;
+        }
+
+        const delay = RETRY_DELAYS_MS[Math.min(this._failedAttempts, RETRY_DELAYS_MS.length - 1)];
+        this._failedAttempts++;
+        this.owner.setTimeout(() => this.openSocket(), delay);
     }
 
     private terminate(reason: string) {
@@ -125,182 +229,218 @@ class RpcConnection implements RpcClient, ISocketPacketHandler {
             return;
 
         this._terminated = {reason};
+        this._isOnline = false;
+        this._clearPatience();
         this._blockingTasks.stop();
-        this._connected.resolve(null);
+        this._connected.resolve(false);
 
         const loss = new RPCConnectionLost(reason);
-        for (const requestId of Object.keys(this._requests)) {
-            const pending = this._requests[requestId];
-            delete this._requests[requestId];
-            pending.reject(loss);
-        }
+        for (const {outcome} of this._calls.values())
+            outcome.reject(loss);
+        this._calls.clear();
 
-        for (const requestId of Object.keys(this._cancellations)) {
-            const token = this._cancellations[requestId];
-            delete this._cancellations[requestId];
-            token.resolve(true);
-        }
+        for (const question of this._questions.values())
+            question.resolve(true);
+        this._questions.clear();
 
-        this._socket.close();
+        this._socket?.close(LEFT_ON_PURPOSE);
+        this._socket = null;
     }
 
-    private raiseFault(kind: "error" | "closed", detail: string) {
-        if (this._terminated !== null)
-            return;
-        this._fault.resolve({kind: kind, detail: detail});
-        this.terminate(detail);
-    }
-
-    // ISocketPacketHandler
-
-    onSocketError(error: string) {
-        console.error("SOCKET ERROR", error);
-        this.raiseFault("error", error);
-    }
-
-    onSocketConnectionLoss() {
-        this.raiseFault("closed", "Server closed the connection");
-    }
-
-    onSocketMessage(message: string) {
-
-        if (this._terminated !== null || this.owner.ended)
-            return;
-
+    private receive(message: string) {
+        let msg: IRPCMessage;
         try {
-            const msg = JSON.parse(message) as IRPCMessage;
-
-            if (isRPCResponse(msg)) {
-                this.completeRequest(msg);
-            } else if (isRPCRequest(msg)) {
-                this.dispatchServerRequest(msg);
-            } else if (isRPCEventMessage(msg)) {
-                this.dispatchServerEvent(msg);
-            } else if (isRPCErrorResponse(msg)) {
-                this.failRequest(msg);
-            } else if (isRPCInitMessage(msg)) {
-                this._connected.resolve(msg.connectionId);
-            } else if (isRPCRequestCancellation(msg)) {
-                this.cancelServerRequest(msg);
-            }
-
+            msg = JSON.parse(message) as IRPCMessage;
         } catch (e) {
-            console.error("INVALID RPC MESSAGE", e);
-            this.onSocketConnectionLoss();
+            this.loseSocket("Unreadable message");
+            return;
+        }
+
+        if (isRPCInitMessage(msg)) {
+            this.takeInit(msg);
+        } else if (isRPCEndMessage(msg)) {
+            this.takeEnd(msg);
+        } else if (isRPCEventMessage(msg)) {
+            if (this.isNews(msg.seq))
+                this.dispatchEvent(msg);
+        } else if (isRPCRequestCancellation(msg)) {
+            if (this.isNews(msg.seq))
+                this.withdrawQuestion(msg);
+        } else if (isRPCRequest(msg)) {
+            this.takeQuestion(msg);
+        } else if (isRPCResponse(msg) || isRPCErrorResponse(msg)) {
+            this.settleCall(msg);
         }
     }
 
-    // Inbound protocol
+    private takeInit(init: IRPCInitMessage) {
+        const isReturn = this._wasConnected;
+        this._clearPatience();
+        this._isOnline = true;
+        this._wasConnected = true;
+        this._failedAttempts = 0;
+        this._awayLimitMs = init.awayLimitMs;
+        if (!init.resumed)
+            this._seen = init.seen;
 
-    private completeRequest(response: IRPCResponse) {
-        const pending = this._requests[response.requestId];
-        delete this._requests[response.requestId];
-        if (pending)
-            pending.resolve(response.data);
+        if (this._lostAt !== null) {
+            this._lostAt = null;
+            this.request.onLink?.("back");
+        }
+
+        if (!isReturn)
+            this._connected.resolve(true);
+        else if (init.resumed)
+            this.repeatWhatIsOpen();
+        else
+            void this.loadStateAgain();
     }
 
-    private failRequest(response: IRPCErrorResponse) {
-        const pending = this._requests[response.requestId];
-        delete this._requests[response.requestId];
-        if (pending)
-            pending.reject(response.message);
+    private takeEnd(end: IRPCEndMessage) {
+        this._refusal = end;
+        if (this._wasConnected)
+            this._fault.resolve({kind: "ended", reason: end.reason, message: end.message});
+        this.terminate(end.reason);
     }
 
-    private cancelServerRequest(cancellation: IRPCRequestCancellation) {
-        const token = this._cancellations[cancellation.requestId];
-        if (token)
-            token.resolve(true);
+    private repeatWhatIsOpen() {
+        for (const [callNumber, call] of this._calls)
+            if (!call.waitsForState)
+                this.sendCall(callNumber, call);
+
+        if (this._isReady && this._isLoadingState === 0)
+            this.send({protocol: "ready"});
     }
 
-    private dispatchServerEvent(event: IRPCEventMessage) {
+    private async loadStateAgain() {
+        for (const call of this._calls.values())
+            call.waitsForState = true;
 
+        this._isLoadingState++;
+        try {
+            await this.request.synchronize?.();
+        } catch (e) {
+            if (this._terminated === null)
+                this.owner.endWithError(e);
+            return;
+        } finally {
+            this._isLoadingState--;
+        }
+
+        if (this._isLoadingState > 0)
+            return;
+
+        for (const call of this._calls.values())
+            call.waitsForState = false;
+        if (this._isOnline)
+            this.repeatWhatIsOpen();
+    }
+
+    private isNews(seq: number): boolean {
+        if (seq <= this._seen)
+            return false;
+        this._seen = seq;
+        return true;
+    }
+
+    private settleCall(answer: IRPCResponse | IRPCErrorResponse) {
+        const callNumber = Number(answer.requestId);
+        const call = this._calls.get(callNumber);
+        this._calls.delete(callNumber);
+        if (isRPCErrorResponse(answer))
+            call?.outcome.reject(answer.message);
+        else
+            call?.outcome.resolve(answer.data);
+    }
+
+    private dispatchEvent(event: IRPCEventMessage) {
         const handlers = this._events[event.channel] ?? [];
 
         if (handlers.length === 0)
             console.warn("No handlers for", event.channel);
 
         for (const handler of [...handlers])
-            this.dispatch({protocol: "event", data: event.data, handler: handler});
+            this.dispatch(handler.blocking, () => handler.run(event.data));
     }
 
-    /*
-        The cancellation token is registered here rather than where the task runs, so a
-        `cancel` frame that arrives while the task is still queued still finds a token.
-     */
-    private dispatchServerRequest(request: IRPCRequest) {
+    private withdrawQuestion(cancellation: IRPCRequestCancellation) {
+        const question = this._questions.get(cancellation.requestId);
+        this._questions.delete(cancellation.requestId);
+        question?.resolve(true);
+    }
 
-        const handler = this._methods[request.method];
-
-        if (!handler) {
-            console.error("No client RPC handler for method", request.method);
-            throw new RPCProtocolError(`No RPC handler for method: ${request.method}`);
+    private takeQuestion(request: IRPCRequest) {
+        const known = this._questions.get(request.requestId);
+        if (known?.answer) {
+            this.send(known.answer);
+            return;
+        }
+        if (known) {
+            known.limitTime(request.timeout);
+            return;
         }
 
-        const cancellation = new ControllablePromise<boolean>();
-        if (request.timeout)
-            (cancellation as CancellationToken).timeout = currentTimeMillis() + request.timeout;
+        const handler = this.request.methods[request.method];
+        if (!handler) {
+            console.error("No client RPC handler for method", request.method);
+            return;
+        }
 
-        this._cancellations[request.requestId] = cancellation;
-
-        this.dispatch({
-            protocol: "rpc",
-            requestId: request.requestId,
-            data: request.data,
-            handler: handler
+        const question = new Question(request.timeout);
+        this._questions.set(request.requestId, question);
+        this.dispatch(handler.blocking, async () => {
+            if (question.resolved)
+                return;
+            const data = await handler.run(question, request.data);
+            if (!question.resolved && this.isAlive)
+                this.answerQuestion(request.requestId, question, data);
         });
     }
 
-    private dispatch(task: RpcTask) {
-        if (task.handler.blocking) {
+    private answerQuestion(requestId: string, question: Question, data: any) {
+        question.answer = {protocol: "response", requestId: requestId, data: data ?? null};
+        const answered = [...this._questions].filter(([, {answer}]) => answer !== null);
+        for (const [oldId] of answered.slice(0, -REMEMBERED_ANSWERS))
+            this._questions.delete(oldId);
+        this.send(question.answer);
+    }
+
+    private get isAlive(): boolean {
+        return this._terminated === null && !this.owner.ended;
+    }
+
+    private dispatch(blocking: boolean, run: () => any) {
+        const task = async () => {
+            if (!this.isAlive)
+                return;
+            try {
+                await run();
+            } catch (e) {
+                console.error("RPC HANDLER ERROR", e);
+                this.owner.endWithError(e);
+            }
+        };
+        if (blocking)
             this._blockingTasks.enqueue(task);
-        } else {
-            void this.runTask(task);
-        }
+        else
+            void task();
     }
 
-    private async runTask(task: RpcTask) {
-        try {
-            if (this._terminated !== null || this.owner.ended) {
-                if (task.requestId)
-                    this._cancellations[task.requestId]?.resolve(true);
-                return;
-            }
-
-            const cancellation = task.requestId ? this._cancellations[task.requestId] : undefined;
-            if (cancellation && cancellation.resolved)
-                return;
-
-            const result = task.protocol === "event"
-                ? await (task.handler as RpcEventHandler).run(task.data)
-                : await (task.handler as RpcMethodHandler).run(cancellation as CancellationToken, task.data);
-
-            if (this._terminated !== null || this.owner.ended)
-                return;
-
-            if (cancellation && cancellation.resolved)
-                return;
-
-            if (task.protocol === "rpc") {
-                await this.send({
-                    data: result,
-                    protocol: "response",
-                    requestId: task.requestId!
-                });
-            }
-        } catch (e) {
-            //TODO: Test this error path.
-            console.error("RPC PROTO ERROR", e);
-            this.owner.endWithError(e);
-        } finally {
-            if (task.requestId)
-                delete this._cancellations[task.requestId];
-        }
+    private send(message: IRPCMessage) {
+        if (this._isOnline)
+            this._socket?.sendTextMessage(JSON.stringify(message)).catch((): void => undefined);
     }
 
-    // Outbound protocol
-
-    private async send(message: IRPCMessage | IRPCRequest | IRPCResponse) {
-        await this._socket.sendTextMessage(JSON.stringify(message));
+    private sendCall(callNumber: number, call: PendingCall) {
+        const oldestOpen = Math.min(...this._calls.keys());
+        const request: IRPCRequest = {
+            protocol: "rpc",
+            requestId: callNumber.toString(),
+            method: call.method,
+            data: call.data,
+            settled: oldestOpen - 1
+        };
+        this.send(request);
     }
 
     async call<T = any>(method: string, data: any = null): Promise<T> {
@@ -310,30 +450,13 @@ class RpcConnection implements RpcClient, ISocketPacketHandler {
         if (this.owner.ended)
             await this.owner.haltIfEnded();
 
-        const request: IRPCRequest = {
-            requestId: (this._requestId++).toString(),
-            protocol: "rpc",
-            method: method,
-            data: data
-        };
+        const callNumber = ++this._lastCall;
+        const call: PendingCall = {method, data, outcome: new ControllablePromise<T>(), waitsForState: false};
+        call.outcome.catch((): void => undefined);
+        this._calls.set(callNumber, call);
+        this.sendCall(callNumber, call);
 
-        const pending = new ControllablePromise<T>();
-        pending.catch((): void => undefined);
-        this._requests[request.requestId] = pending;
-
-        try {
-            await this.send(request);
-        } catch (e) {
-            delete this._requests[request.requestId];
-            throw e;
-        }
-
-        if (this.owner.ended) {
-            delete this._requests[request.requestId];
-            await this.owner.haltIfEnded();
-        }
-
-        const result = await this.owner.race<T>(pending);
+        const result = await this.owner.race<T>(call.outcome);
         await this.owner.haltIfEnded();
         return result;
     }
@@ -349,52 +472,40 @@ class RpcConnection implements RpcClient, ISocketPacketHandler {
         };
     }
 
-    async signalReady() {
-        if (this._terminated !== null || this._readySent)
+    signalReady() {
+        if (this._isReady)
             return;
 
-        this._readySent = true;
-        await this.send({protocol: "ready"});
+        this._isReady = true;
+        if (this._isLoadingState === 0)
+            this.send({protocol: "ready"});
     }
 
-    // Lifecycle
+    afterEvents(task: () => Promise<void>) {
+        this.dispatch(true, task);
+    }
+
+    async eventsHandled(): Promise<void> {
+        await this._blockingTasks.drained();
+    }
 
     async awaitConnected(): Promise<void> {
-        let opened: boolean;
-        try {
-            opened = await this._socket.openedSuccessfully();
-        } catch (e) {
-            this.terminate(e instanceof Error ? e.message : String(e));
-            throw e;
-        }
+        const isConnected = await this._connected;
 
         if (this.owner.ended) {
             this.close();
             return;
         }
 
-        if (!opened) {
-            if (this._terminated !== null)
-                throw new RPCConnectionLost(this._terminated.reason);
-
-            const error = this._socket.latestError;
-            this.terminate(error);
-            voxmate.system.telemetry.error("SOCKET ERR", error);
-            console.error("SOCKET ERROR", error);
-            throw new UnableToConnectSocketError(error);
-        }
-
-        await this.owner.haltIfEnded();
-
-        const connectionId = await this._connected;
-
-        if (this.owner.ended) {
-            this.close();
+        if (isConnected)
             return;
-        }
 
-        if (this._terminated !== null || connectionId === null)
-            throw new RPCConnectionLost(this._terminated?.reason ?? "Connection closed");
+        if (this._refusal)
+            throw new RPCRefused(this._refusal.message);
+
+        voxmate.system.telemetry.error("SOCKET ERR", this._latestError);
+        console.error("SOCKET ERROR", this._latestError);
+        throw new UnableToConnectSocketError(this._latestError);
     }
 
     close() {
@@ -402,7 +513,7 @@ class RpcConnection implements RpcClient, ISocketPacketHandler {
     }
 }
 
-export async function connectRpc(owner: Activity, request: RpcConnectRequest): Promise<RpcClient> {
+export async function connectRpc(owner: RpcOwner, request: RpcConnectRequest): Promise<RpcClient> {
     const connection = new RpcConnection(owner, request);
     if (owner.ended)
         connection.close();

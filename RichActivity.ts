@@ -20,14 +20,18 @@ import {Message, MessageRecorder, MessageRecorderSettings} from "./recorder";
 
 export type TaskQueueHandler<T> = (item: T) => void | Promise<void>
 
+export type TaskQueueOwner = Pick<Activity, "setTimeout" | "isFlowControl">;
+
 export class TaskQueue<TTask> {
 
     private _running = true;
+    private _isBusy = false;
+    private readonly _drained: ControllablePromise<void>[] = [];
     private readonly _taskQueue: TTask[] = [];
     private trap: ControllablePromise<boolean> = new ControllablePromise<boolean>();
     private _clearStartTimer: DeregisterFunction | null = null;
 
-    constructor(readonly activity: Activity, readonly handler: TaskQueueHandler<TTask>) {
+    constructor(readonly activity: TaskQueueOwner, readonly handler: TaskQueueHandler<TTask>) {
         this.setupTrap();
     }
 
@@ -72,11 +76,17 @@ export class TaskQueue<TTask> {
                 const execute = await this.trap;
                 if (!execute) return;
 
-                let task = this._taskQueue.shift();
-                while (task) {
-                    if (this._running)
-                        await this.wrapTask(task)();
-                    task = this._taskQueue.shift();
+                this._isBusy = true;
+                try {
+                    let task = this._taskQueue.shift();
+                    while (task) {
+                        if (this._running)
+                            await this.wrapTask(task)();
+                        task = this._taskQueue.shift();
+                    }
+                } finally {
+                    this._isBusy = false;
+                    this.releaseDrained();
                 }
 
                 if (this._running)
@@ -90,6 +100,21 @@ export class TaskQueue<TTask> {
         this._clearStartTimer?.();
         this._clearStartTimer = null;
         this.springTrap();
+        this.releaseDrained();
+    }
+
+    private releaseDrained() {
+        for (const waiting of this._drained.splice(0))
+            waiting.resolve();
+    }
+
+    async drained(): Promise<void> {
+        if (!this._running || (this._taskQueue.length === 0 && !this._isBusy))
+            return;
+
+        const waiting = new ControllablePromise<void>();
+        this._drained.push(waiting);
+        await waiting;
     }
 
     enqueue(task: TTask) {

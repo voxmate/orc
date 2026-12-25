@@ -1,24 +1,30 @@
 import {RPCSocketActivity, subscribe} from "./RPCSocketActivity";
 import {ControllablePromise, currentTimeMillis} from "@voxmate/voxmate/utility/common";
+import {RpcFault} from "./RpcConnection";
 import {CancellationToken, GameRoomConstants, GameRoomStatus} from "./RPCUtility";
 import {DeregisterFunction, Gesture, Sound} from "@voxmate/voxmate";
 import {Activity} from "./orc";
 import {RollActivity} from "./RollActivity";
+import {GameRoomResult, MatchEnding} from "./gamecenter";
+
+const BEAT_MS = 5_000;
+const LEAVE_PATIENCE_MS = 3_000;
+const TICK_BEFORE_END_MS = 20_000;
+const TICK_FAST_BEFORE_END_MS = 10_000;
 
 export abstract class GameRoomActivity extends RPCSocketActivity {
 
     static AbandonGame = Symbol("Abandon Game");
 
+    protected override readonly beatMs: number = BEAT_MS;
+
     private _status: GameRoomStatus = GameRoomStatus.Gathering;
     private _statusActivity: Activity | null = null;
-    private readonly _gameEnded = new ControllablePromise();
+    private readonly _gameEnded = new ControllablePromise<MatchEnding>();
 
     @subscribe(GameRoomConstants.infoChannel)
     private async remoteInfo(message: string) {
-        await this.runSubActivityInIsolation(async (activity) => {
-            await activity.sayDynamicInfo(message);
-            activity.poke();
-        });
+        await this.tellAside(message);
     }
 
     @subscribe(GameRoomConstants.contentChannel)
@@ -30,13 +36,8 @@ export abstract class GameRoomActivity extends RPCSocketActivity {
     }
 
     @subscribe(GameRoomConstants.roomClosing, false)
-    private async onRoomClosing(reason: string | null) {
-        this._gameEnded.resolve();
-        if (reason) {
-            await this.runSubActivityInIsolation(async (activity) => {
-                await activity.sayDynamicInfo(reason);
-            });
-        }
+    private onRoomClosing(ending: MatchEnding) {
+        this._gameEnded.resolve(ending);
     }
 
     @subscribe(GameRoomConstants.roomStatus, false)
@@ -47,62 +48,67 @@ export abstract class GameRoomActivity extends RPCSocketActivity {
                 this._statusActivity.end(undefined);
 
         this._status = status;
-        if (status === GameRoomStatus.GameOver) {
-            console.log("Got room status => Game Over");
-            this._gameEnded.resolve();
-        }
     }
 
-    protected async init(): Promise<void> {
-        await super.init();
+    protected override async synchronize(): Promise<void> {
         this.setStatus(await this.rpc.call(GameRoomConstants.getRoomStatus));
     }
 
-    protected async registerPlayerAction<T>(cancel: CancellationToken, task: Promise<T>): Promise<T> {
+    protected override sentenceForFault(fault: RpcFault): string | undefined {
+        return fault.kind === "lost"
+            ? "There is still no connection. The game could not wait any longer."
+            : super.sentenceForFault(fault);
+    }
 
-        const tickSoundThreshold = 20000;
-        const tickFastThreshold = 10000;
-        const deadline = cancel.timeout;
+    protected override resultOfFault(_fault: RpcFault): GameRoomResult {
+        return "lost";
+    }
 
-        const timeouts: DeregisterFunction[] = [];
+    private tickTowardsEnd(cancel: CancellationToken): DeregisterFunction {
+        const timers: DeregisterFunction[] = [];
+        let isTicking = false;
 
-        let triggeredSound = false;
-
-        try {
-
-            if (deadline !== undefined && deadline > 0) {
-                const timeRemaining = deadline - currentTimeMillis();
-                if (timeRemaining >= tickSoundThreshold) {
-                    timeouts.push(this.setTimeout(() => {
-                        triggeredSound = true;
-                        this.sound(Sound.Tick);
-                    }, timeRemaining - tickSoundThreshold));
-                }
-
-                if (timeRemaining >= tickFastThreshold) {
-                    timeouts.push(this.setTimeout(() => {
-                        triggeredSound = true;
-                        this.sound(Sound.TickFast);
-                    }, timeRemaining - tickFastThreshold));
-                }
-            }
-
-            const result = await this.withCancellation(cancel, task);
-
-            if (triggeredSound)
+        const silence = () => {
+            for (const clear of timers.splice(0))
+                clear();
+            if (isTicking)
                 this.sound(Sound.StopSounds);
+            isTicking = false;
+        };
 
-            if (result.cancelled == true)
-                return undefined;
+        const tickBeforeEnd = (sound: Sound, beforeEndMs: number, leftMs: number) => {
+            if (leftMs >= beforeEndMs)
+                timers.push(this.setTimeout(() => {
+                    isTicking = true;
+                    this.sound(sound);
+                }, leftMs - beforeEndMs));
+        };
 
-            return result.result;
+        const wind = () => {
+            silence();
+            if (cancel.timeout === undefined)
+                return;
+            const leftMs = cancel.timeout - currentTimeMillis();
+            tickBeforeEnd(Sound.Tick, TICK_BEFORE_END_MS, leftMs);
+            tickBeforeEnd(Sound.TickFast, TICK_FAST_BEFORE_END_MS, leftMs);
+        };
 
+        wind();
+        const stopFollowing = cancel.onTimeLimitChange(wind);
+        return () => {
+            stopFollowing();
+            silence();
+        };
+    }
+
+    protected async registerPlayerAction<T>(cancel: CancellationToken, task: Promise<T>): Promise<T | undefined> {
+        const stopTicking = this.tickTowardsEnd(cancel);
+        try {
+            const outcome = await this.withCancellation(cancel, task);
+            return outcome.cancelled === true ? undefined : outcome.result;
         } finally {
-            for (let timeout of timeouts)
-                timeout();
+            stopTicking();
         }
-
-        await this.haltIfEnded();
     }
 
     protected async gameEnded() {
@@ -127,9 +133,14 @@ export abstract class GameRoomActivity extends RPCSocketActivity {
         return undefined;
     }
 
-    async runConnected() {
+    private async leaveRoom(): Promise<void> {
+        const left = this.rpc.call(GameRoomConstants.leave).then(() => undefined, () => undefined);
+        await this.withTimeout(undefined, LEAVE_PATIENCE_MS, left);
+    }
 
-        while (this.playing && this.isActive) {
+    async runConnected(): Promise<GameRoomResult> {
+
+        while (this.playing && this.isActive && this._status !== GameRoomStatus.GameOver) {
             const activity = await this.makeCurrentStatusActivity();
             if (activity) {
 
@@ -141,6 +152,7 @@ export abstract class GameRoomActivity extends RPCSocketActivity {
                     }
                 } catch (e) {
                     if (e == GameRoomActivity.AbandonGame) {
+                        await this.leaveRoom();
                         return "abandon";
                     } else throw e;
                 }
@@ -149,10 +161,10 @@ export abstract class GameRoomActivity extends RPCSocketActivity {
             }
         }
 
-        await this.gameEnded();
-        //TODO: Verify that this is needed
-        //this.endAllActivitiesAbove();
+        const ending = await this.race(this._gameEnded);
+        await this.race(this.rpc.eventsHandled());
         await this.runGameResultActivity();
+        return ending;
     }
 
     private makeDefaultHungActivity(): Activity<boolean> {
