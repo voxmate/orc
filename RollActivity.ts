@@ -7,6 +7,7 @@ import {
     permissionDeniedSentence,
     Sayable,
     SimpleSayable
+    UPDATE_VOXMATE_FIRST,
 } from "./orc";
 import {Rolodex, RolodexEntryBuilder} from "./rolodex";
 import voxmate, {
@@ -491,8 +492,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
                 return data.data ?? {};
         } catch (e) {
                 if (e == "INVALID_VERSION") {
-                    await this.say("Unable to start App, because it requires a newer version of Voxmate.");
-                    await this.say("Please update Voxmate in Google Play.");
+                    await this.say(UPDATE_VOXMATE_FIRST);
                     return undefined;
                 } else if (e == "NO_INTERNET") {
                     await this.say(`Unable to start ${ident}. Check your Internet connection.`);
