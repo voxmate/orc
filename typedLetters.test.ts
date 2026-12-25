@@ -44,6 +44,7 @@ import {flushMicrotasks} from "./testHelpers";
 
 let typed = "";
 let interruptWith: (ui: any) => void = () => undefined;
+let cutShort: (ui: any) => void = () => undefined;
 
 class TopActivityOrchestrator extends Orchestrator {
     private turn: any;
@@ -104,6 +105,11 @@ async function settle() {
         await flushMicrotasks();
 }
 
+async function bringBack() {
+    hoisted.returning.splice(0).forEach(ui => hoisted.deliver(ui));
+    await settle();
+}
+
 async function open(activity: new () => Activity<void>) {
     void new TopActivityOrchestrator().start(activity).catch(() => undefined);
     await settle();
@@ -114,7 +120,11 @@ beforeEach(() => {
     hoisted.returning.length = 0;
     hoisted.say = () => {
         const playing = new ControllablePromise<any>();
-        interruptWith = ui => playing.resolve({interrupted: true, interruptionInput: {...ui, isInterrupt: true}});
+        interruptWith = ui => {
+            playing.resolve({interrupted: true, interruptionInput: {...ui, isInterrupt: true}});
+            hoisted.deliver({...ui, isInterrupt: true});
+        };
+        cutShort = ui => playing.resolve({interrupted: true, interruptionInput: {...ui, isInterrupt: true}});
         return Object.assign(playing, {cancel: () => undefined});
     };
 });
@@ -140,8 +150,7 @@ for (const field of [FieldWithHint, FieldAfterRemark]) {
         await settle();
         expect(typed).toBe("");
 
-        hoisted.returning.forEach(ui => hoisted.deliver(ui));
-        await settle();
+        await bringBack();
         expect(typed).toBe("ello");
     });
 }
@@ -150,12 +159,27 @@ test("a letter that waits goes before the one that interrupts the next sentence"
     await open(FieldThatSpeaksFirst);
     interruptWith(hoisted.press("a"));
     await settle();
-    hoisted.returning.forEach(ui => hoisted.deliver(ui));
-    await settle();
+    await bringBack();
 
     interruptWith(hoisted.press("b"));
     await settle();
     expect(typed).toBe("ab");
+});
+
+test("a letter that interrupts a sentence does not overtake those still on their way", async () => {
+    await open(FieldThatSpeaksFirst);
+    const [a, b, c] = [..."abc"].map(hoisted.press);
+    cutShort(c);
+    await settle();
+    await bringBack();
+    for (const ui of [a, b, {...c, isInterrupt: true}]) {
+        hoisted.deliver(ui);
+        await settle();
+    }
+    await bringBack();
+    interruptWith(hoisted.press("d"));
+    await settle();
+    expect(typed).toBe("abcd");
 });
 
 test("somebody who is already typing gets no hint", async () => {

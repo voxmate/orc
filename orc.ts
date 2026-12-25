@@ -31,6 +31,7 @@ import {HALT_SENTINEL, InputChannel, type InputClaim} from "./InputChannel";
 import {segmentClauses, STREAM_SEGMENT_MAX_CHARS} from "./sayStream";
 
 const ORC_LS_NAMESPACE = "__voxmate_orc";
+const LONGEST_WAIT_FOR_ARRIVAL_MS = 200;
 
 class HttpError extends Error {
     constructor(readonly code: string) {
@@ -291,6 +292,8 @@ export class Orchestrator {
     private _lastUserInput: UserInput | null = null;
     private readonly _returning: UserInput[] = [];
     private readonly _returnsAs = new Set<number>();
+    private _latestArrival = -1;
+    private _arrival = new ControllablePromise<void>();
 
     private _voxmateSettings: IVoxmateSettings | undefined = undefined;
     private _voxletSettings: any = undefined;
@@ -433,10 +436,20 @@ export class Orchestrator {
 
     async input(ui: UserInput) {
 
-        if (ui.isInterrupt)
-            return;
+        if (!ui.isInterrupt)
+            await Promise.all(this.inputsDueAt(ui).map(due => this.route(due)));
 
-        await Promise.all(this.inputsDueAt(ui).map(due => this.route(due)));
+        this._latestArrival = Math.max(this._latestArrival, ui.sequence);
+        this._arrival.resolve();
+        this._arrival = new ControllablePromise<void>();
+    }
+
+    async everythingBefore(interruption: UserInput) {
+        const giveUp = new ControllablePromise<void>();
+        const timer = setTimeout(() => giveUp.resolve(), LONGEST_WAIT_FOR_ARRIVAL_MS);
+        while (this._latestArrival < interruption.sequence && !giveUp.resolved)
+            await Promise.race([this._arrival, giveUp]);
+        clearTimeout(timer);
     }
 
     keepPlaceOf(ui: UserInput, returnsAs: number) {
@@ -1454,6 +1467,8 @@ export abstract class Activity<T = any> {
         if (speech && speech.interrupted) {
 
             const interruption = speech.interruptionInput;
+            if (interruption?.kind === "keyPress")
+                await this.orchestrator.everythingBefore(interruption);
 
             await this.orchestrator.handleSpecialUserInput(interruption);
             await this.haltIfEnded();
