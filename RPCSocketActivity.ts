@@ -189,6 +189,10 @@ export abstract class RPCSocketActivity<T = any> extends RichActivity<T> {
         });
     }
 
+    protected get isConnectionLost(): boolean {
+        return this._isConnectionLost;
+    }
+
     protected async tellAside(sentence: string): Promise<void> {
         await this.runSubActivityInIsolation(async (activity) => {
             await activity.sayDynamicInfo(sentence);
