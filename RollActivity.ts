@@ -488,6 +488,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
 
         try {
             const data = await this.wrap(voxmate.system.goto(ident, payload, version));
+            this.orchestrator.forgetInputFromBefore();
             if (data.code === 0)
                 return data.data ?? {};
         } catch (e) {

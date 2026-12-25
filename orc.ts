@@ -32,6 +32,7 @@ import {segmentClauses, STREAM_SEGMENT_MAX_CHARS} from "./sayStream";
 
 const ORC_LS_NAMESPACE = "__voxmate_orc";
 const LONGEST_WAIT_FOR_ARRIVAL_MS = 200;
+const NO_INPUT_YET = -1;
 
 class HttpError extends Error {
     constructor(readonly code: string) {
@@ -292,7 +293,8 @@ export class Orchestrator {
     private _lastUserInput: UserInput | null = null;
     private readonly _returning: UserInput[] = [];
     private readonly _returnsAs = new Set<number>();
-    private _latestArrival = -1;
+    private _latestArrival = NO_INPUT_YET;
+    private _inFrontAgainAt = 0;
     private _arrival = new ControllablePromise<void>();
 
     private _voxmateSettings: IVoxmateSettings | undefined = undefined;
@@ -437,7 +439,7 @@ export class Orchestrator {
     async input(ui: UserInput) {
 
         if (!ui.isInterrupt)
-            await Promise.all(this.inputsDueAt(ui).map(due => this.route(due)));
+            await Promise.all(this.inputsDueAt(ui).filter(due => !this.isFromBefore(due)).map(due => this.route(due)));
 
         this._latestArrival = Math.max(this._latestArrival, ui.sequence);
         this._arrival.resolve();
@@ -455,6 +457,17 @@ export class Orchestrator {
     keepPlaceOf(ui: UserInput, returnsAs: number) {
         this._returning.push({...ui, isInterrupt: false}, ...this.getTopActivity()?.takeInputsAfter(ui) ?? []);
         this._returnsAs.add(returnsAs);
+    }
+
+    forgetInputFromBefore() {
+        this._inFrontAgainAt = Date.now();
+        this._returning.length = 0;
+        this._returnsAs.clear();
+        this.getTopActivity()?.takeInputsAfter(NO_INPUT_YET);
+    }
+
+    private isFromBefore(ui: UserInput): boolean {
+        return ui.origin < this._inFrontAgainAt && this._inFrontAgainAt <= Date.now();
     }
 
     private inputsDueAt(ui: UserInput): UserInput[] {

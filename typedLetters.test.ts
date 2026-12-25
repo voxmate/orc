@@ -180,6 +180,29 @@ test("a letter that interrupts a sentence does not overtake those still on their
     expect(typed).toBe("abc");
 });
 
+test("what was typed before another voxlet opened never lands in the next field", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    await open(FieldWithHint);
+    const [a, b] = [..."ab"].map(hoisted.press);
+    interruptWith(a);
+    await settle();
+
+    vi.setSystemTime(20_000);
+    Orchestrator.global!.forgetInputFromBefore();
+    hoisted.deliver(b);
+    await bringBack();
+    hoisted.deliver(hoisted.press("c"));
+    await settle();
+    expect(typed).toBe("c");
+
+    vi.setSystemTime(5_000);
+    hoisted.deliver(hoisted.press("d"));
+    await settle();
+    expect(typed).toBe("cd");
+    vi.useRealTimers();
+});
+
 test("somebody who is already typing gets no hint", async () => {
     const said = vi.fn(hoisted.say);
     hoisted.say = said;
