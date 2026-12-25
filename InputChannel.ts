@@ -27,11 +27,20 @@ type LiveClaim = {
     halt(): void;
 };
 
+function isFresh(ui: UserInput): boolean {
+    return Date.now() - ui.origin < INPUT_REPLAY_TTL_MS;
+}
+
+function withoutSuperseded(inputs: UserInput[]): UserInput[] {
+    const isTyped = (ui: UserInput) => ui.kind === "keyPress";
+    return inputs.filter((ui, i) => i === inputs.length - 1 || isTyped(ui) || isTyped(inputs[i + 1]));
+}
+
 export class InputChannel {
 
     private _disposed = false;
     private claims: LiveClaim[] = [];
-    private queued: UserInput | null = null;
+    private queued: UserInput[] = [];
     private carried: UserInput | null = null;
 
     private taps: InputTap[] = [];
@@ -57,21 +66,31 @@ export class InputChannel {
         if (newest && newest.offer(ui))
             return true;
 
-        this.queued = ui;
+        this.queue(ui);
         return true;
     }
 
     queue(ui: UserInput | null) {
-        if (ui && !this._disposed)
-            this.queued = ui;
+        if (!ui || this._disposed)
+            return;
+        const others = this.queued.filter(queued => queued !== ui && isFresh(queued));
+        this.queued = withoutSuperseded([...others, ui].sort((one, other) => one.sequence - other.sequence));
+    }
+
+    takeQueuedAfter(ui: UserInput): UserInput[] {
+        const isLater = (queued: UserInput) => queued.sequence > ui.sequence;
+        const later = this.queued.filter(isLater);
+        this.queued = this.queued.filter(queued => !isLater(queued));
+        return later;
     }
 
     takeQueuedMove(): UserInput | null {
-        const queued = this.queued;
-        if (queued?.kind !== "gesture" || (queued.gesture !== Gesture.Up && queued.gesture !== Gesture.Down))
+        this.queued = this.queued.filter(isFresh);
+        const [next] = this.queued;
+        if (next?.kind !== "gesture" || (next.gesture !== Gesture.Up && next.gesture !== Gesture.Down))
             return null;
-        this.queued = null;
-        return this.takeFresh(queued);
+        this.queued.shift();
+        return next;
     }
 
     carry(ui: UserInput | null) {
@@ -82,7 +101,7 @@ export class InputChannel {
     takeCarried(): UserInput | null {
         const held = this.carried;
         this.carried = null;
-        return this.takeFresh(held);
+        return held && isFresh(held) ? held : null;
     }
 
     claim(): InputClaim {
@@ -94,10 +113,7 @@ export class InputChannel {
             return {promise: promise, held: null, commit: () => undefined, abandon: () => undefined};
         }
 
-        const queued = this.queued;
-        this.queued = null;
-
-        let held = this.takeFresh(queued);
+        let held = this.takeQueued();
         if (held)
             promise.resolve(held);
 
@@ -126,7 +142,7 @@ export class InputChannel {
                 return held;
             },
             commit: () => void close(),
-            abandon: () => this.returnClaimed(close()),
+            abandon: () => this.queue(close()),
         };
     }
 
@@ -141,23 +157,14 @@ export class InputChannel {
         return () => removeArrayElement(this.observers, handler);
     }
 
-    private returnClaimed(ui: UserInput | null) {
-        if (!ui || this._disposed)
-            return;
-        if (this.queued && this.queued.origin > ui.origin)
-            return;
-        this.queued = ui;
-    }
-
-    private takeFresh(held: UserInput | null): UserInput | null {
-        if (held && Date.now() - held.origin < INPUT_REPLAY_TTL_MS)
-            return held;
-        return null;
+    private takeQueued(): UserInput | null {
+        this.queued = this.queued.filter(isFresh);
+        return this.queued.shift() ?? null;
     }
 
     dispose() {
         this._disposed = true;
-        this.queued = null;
+        this.queued = [];
         this.carried = null;
         this.taps = [];
         this.observers = [];

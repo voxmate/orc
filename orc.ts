@@ -288,6 +288,8 @@ export class Orchestrator {
     private _isNavigationSuspended = false;
     private _lastUserInputSequence = -1;
     private _lastUserInput: UserInput | null = null;
+    private readonly _returning: UserInput[] = [];
+    private readonly _returnsAs = new Set<number>();
 
     private _voxmateSettings: IVoxmateSettings | undefined = undefined;
     private _voxletSettings: any = undefined;
@@ -432,6 +434,28 @@ export class Orchestrator {
 
         if (ui.isInterrupt)
             return;
+
+        await Promise.all(this.inputsDueAt(ui).map(due => this.route(due)));
+    }
+
+    keepPlaceOf(ui: UserInput, returnsAs: number) {
+        this._returning.push({...ui, isInterrupt: false}, ...this.getTopActivity()?.takeInputsAfter(ui) ?? []);
+        this._returnsAs.add(returnsAs);
+    }
+
+    private inputsDueAt(ui: UserInput): UserInput[] {
+
+        if (!this._returnsAs.has(ui.sequence))
+            this._returning.push(ui);
+
+        if (ui.sequence < Math.max(...this._returnsAs))
+            return [];
+
+        this._returnsAs.clear();
+        return this._returning.splice(0).sort((one, other) => one.sequence - other.sequence);
+    }
+
+    private async route(ui: UserInput) {
 
         const handled = await this.handleSpecialUserInput(ui);
 
@@ -1306,11 +1330,17 @@ export abstract class Activity<T = any> {
 
     rejectUI(ui: Partial<UserInput> | undefined | null, delay: number = 0, soft: boolean = true) {
 
-        if (!ui)
-            return;
+        const returnsAs = this.handToEngine(ui, delay, soft);
+        if (returnsAs && ui?.sequence)
+            this.orchestrator.keepPlaceOf(ui as UserInput, returnsAs);
+    }
 
-        if (ui.kind == "gesture" && ui.gesture !== undefined) voxmate.input.rejectGesture(ui.gesture, delay, soft);
-        if (ui.kind == "keyPress" && ui.char !== undefined) voxmate.input.rejectKey(ui.char, ui.keyKind, ui.shift, delay, soft);
+    private handToEngine(ui: Partial<UserInput> | undefined | null, delay: number, soft: boolean): number | undefined {
+        if (ui?.kind == "gesture" && ui.gesture !== undefined)
+            return voxmate.input.rejectGesture(ui.gesture, delay, soft);
+        if (ui?.kind == "keyPress" && ui.char !== undefined)
+            return voxmate.input.rejectKey(ui.char, ui.keyKind, ui.shift, delay, soft);
+        return undefined;
     }
 
     protected routeInterrupt(ui: UserInput | null): UserInput | null {
@@ -1573,6 +1603,10 @@ export abstract class Activity<T = any> {
 
     input(ui: UserInput): boolean {
         return this._inputs.input(ui);
+    }
+
+    takeInputsAfter(ui: UserInput): UserInput[] {
+        return this._inputs.takeQueuedAfter(ui);
     }
 
     private leaseInput(): InputLease {
