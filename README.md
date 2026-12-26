@@ -156,9 +156,9 @@ class Tip extends ScreenActivity<number> {
 - `enter` also gets the point where the finger came in, in thousandths of the screen's width and height.
 - `swipes: false` on the screen gives a finger's every stroke to the parts, at once. Leaving then takes a swipe left with two fingers.
 - `speakAfterMs` on the screen lets a finger rest before a name is spoken.
-- `sensitive: true` keeps the whole screen private. Keys still show their own character.
+- `sensitive: true` keeps the whole screen private. Keys still show their own character. Buttons, text and pictures show "Private", unless you give them a harmless `showText`.
 
-Nobody has to touch the screen: swiping up and down goes through the parts, swiping right or a double-tap anywhere chooses, and swiping left leaves.
+Nobody has to touch the screen: swiping up and down goes through the parts, swiping right or a double-tap anywhere chooses, and swiping left or Escape leaves. When a press puts other buttons on the screen, hasty presses that came before are dropped, so that nobody chooses what they haven't heard.
 
 While another activity runs on top, the screen steps aside, so that a menu gets every swipe and double-tap as usual.
 

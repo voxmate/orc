@@ -1,4 +1,4 @@
-import voxmate, {HapticSignal, IPlaneRegion, KeyKind, PlaneEvent, Sound, UserInput} from "@voxmate/voxmate";
+import voxmate, {Gesture, HapticSignal, IPlaneRegion, KeyKind, PlaneEvent, Sound, UserInput} from "@voxmate/voxmate";
 import {Activity} from "./orc";
 
 export interface IScreenPoint {
@@ -134,7 +134,7 @@ export function placeParts(screen: IScreen): IPlacedPart[] {
 
 function describe(part: IPart, sensitive: boolean): Omit<IPlaneRegion, "id" | "x" | "y" | "width" | "height"> {
     const isPressable = !!part.press;
-    const shown = part.showText ?? (sensitive && isPressable ? part.text : undefined);
+    const shown = part.showText ?? (part.kind === "key" && sensitive && !part.sensitive ? part.text : undefined);
     const feel = part.feel ?? (isPressable || part.kind === "picture" ? undefined : HapticSignal.Tick);
     const name = nameOf(part);
     return {
@@ -156,6 +156,14 @@ function looksLike({kind, framed}: IPart): PartKind {
     if (kind === "picture" || framed === undefined)
         return kind;
     return framed ? "button" : "text";
+}
+
+function choicesOn(placed: IPlacedPart[]): string {
+    return JSON.stringify(placed.filter(({part}) => part.press).map(({part, region}) => [region.id, part.text ?? part.name]));
+}
+
+function isLetterOrMove(ui: UserInput): boolean {
+    return ui.kind === "keyPress" || ui.kind === "gesture" && (ui.gesture === Gesture.Down || ui.gesture === Gesture.Up);
 }
 
 interface IPressedPart {
@@ -277,9 +285,12 @@ export class Screen {
                 this.activity.sound(Sound.Bad);
             return this.readCurrent();
         }
+        const choices = choicesOn(this.placed);
         const answer = await part.press();
         await this.activity.haltIfEnded();
         this.show();
+        if (choicesOn(this.placed) !== choices)
+            this.activity.takeInputsAfter(-1).filter(isLetterOrMove).forEach(ui => this.activity.input(ui));
         if (answer)
             return this.activity.setInterrupt(await this.activity.sayDynamicInfo(answer, {
                 sensitive: this.isSensitive || !!part.sensitive
