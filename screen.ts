@@ -1,6 +1,11 @@
 import voxmate, {HapticSignal, IPlaneRegion, KeyKind, PlaneEvent, Sound, UserInput} from "@voxmate/voxmate";
 import {Activity} from "./orc";
 
+export interface IScreenPoint {
+    x: number;
+    y: number;
+}
+
 export type Press = () => string | void | Promise<string | void>;
 
 export interface IPartOptions {
@@ -12,6 +17,10 @@ export interface IPartOptions {
     strong?: boolean;
     sensitive?: boolean;
     showText?: string;
+    quiet?: boolean;
+    feel?: HapticSignal | "none";
+    enter?: (at: IScreenPoint) => void;
+    framed?: boolean;
 }
 
 export interface IKeyOptions extends IPartOptions {
@@ -20,11 +29,7 @@ export interface IKeyOptions extends IPartOptions {
 
 type PartKind = "button" | "key" | "text" | "picture";
 
-export interface ITextOptions extends IPartOptions {
-    framed?: boolean;
-}
-
-export interface IPart extends IKeyOptions, ITextOptions {
+export interface IPart extends IKeyOptions {
     kind: PartKind;
     text?: string;
     picture?: string;
@@ -41,9 +46,11 @@ export interface IScreen {
     rows: (IRow | IRow[] | IPart[])[];
     sensitive?: boolean;
     sideways?: boolean;
+    speakAfterMs?: number;
+    swipes?: boolean;
 }
 
-const UNITS = 1000;
+export const UNITS = 1000;
 const LONGEST_NAME = 1024;
 
 export function button(text: string, press: Press, options: IPartOptions = {}): IPart {
@@ -54,8 +61,8 @@ export function key(text: string, press: Press, options: IKeyOptions = {}): IPar
     return {types: [...text].length === 1 ? text : undefined, ...options, kind: "key", text, press};
 }
 
-export function text(words: string, options: ITextOptions = {}): IPart {
-    return {strong: false, ...options, kind: "text", text: words};
+export function text(words: string, options: IPartOptions = {}): IPart {
+    return {strong: false, framed: false, ...options, kind: "text", text: words};
 }
 
 export function picture(source: string, description: string, options: IPartOptions = {}): IPart {
@@ -128,23 +135,32 @@ export function placeParts(screen: IScreen): IPlacedPart[] {
 function describe(part: IPart, sensitive: boolean): Omit<IPlaneRegion, "id" | "x" | "y" | "width" | "height"> {
     const isPressable = !!part.press;
     const shown = part.showText ?? (sensitive && isPressable ? part.text : undefined);
+    const feel = part.feel ?? (isPressable || part.kind === "picture" ? undefined : HapticSignal.Tick);
+    const name = nameOf(part);
     return {
-        label: nameOf(part),
+        label: name,
+        ...(part.quiet && {quiet: true}),
         activation: part.kind === "key" ? "lift" : "doubleTap",
         component: {
-            kind: part.framed ? "button" : part.kind, text: part.text, picture: part.picture, strong: part.strong ?? true,
+            kind: looksLike(part), text: part.text, picture: part.picture, strong: part.strong ?? true,
             chosen: !!part.chosen, disabled: !!part.disabled, shaded: !!part.shaded
         },
         ...(part.types && !part.disabled && {types: part.types}),
         ...(sensitive && {sensitive}),
         ...(shown !== undefined && {showText: shown}),
-        ...(isPressable || part.kind === "picture" ? {} : {haptic: HapticSignal.Tick}),
+        ...(feel && {haptic: feel}),
     };
+}
+
+function looksLike({kind, framed}: IPart): PartKind {
+    if (kind === "picture" || framed === undefined)
+        return kind;
+    return framed ? "button" : "text";
 }
 
 interface IPressedPart {
     screen: string;
-    pressed: string;
+    press: number;
 }
 
 export class Screen {
@@ -154,6 +170,8 @@ export class Screen {
     private drawn = "";
     private currentId: string | null = null;
     private isSensitive = false;
+    private pressCount = 0;
+    private readonly presses = new Map<number, IPlacedPart>();
 
     constructor(private readonly activity: Activity, private readonly draw: () => IScreen) {
         activity.onEnd(() => this.hide());
@@ -173,17 +191,19 @@ export class Screen {
         this.isSensitive = !!screen.sensitive;
         const plane = {
             viewport: {width: UNITS, height: UNITS},
-            swipes: true,
+            swipes: screen.swipes ?? true,
             sideways: !!screen.sideways,
+            speakAfterMs: screen.speakAfterMs ?? 0,
             regions: this.placed.map(({region}) => region),
         };
         const next = JSON.stringify(plane);
         if (this.layerId && next === this.drawn)
             return;
         this.drawn = next;
+        const placed = this.placed;
         this.layerId = voxmate.ui.showPlane(
             {...plane, push: true, ...(this.layerId && {replaces: this.layerId})},
-            event => this.onEvent(event));
+            event => this.onEvent(event, placed));
         if (!this.at(this.currentId))
             this.currentId = null;
     }
@@ -193,6 +213,7 @@ export class Screen {
             voxmate.ui.clearPlane(this.layerId);
         this.layerId = "";
         this.drawn = "";
+        this.presses.clear();
     }
 
     get current(): IPart | null {
@@ -272,24 +293,36 @@ export class Screen {
         if (ui.kind === "keyPress" && ui.keyKind === KeyKind.Regular)
             return this.placed.find(({part, region}) => !!region.types && part.types === ui.char)
                 ?? this.placed.find(({part}) => !!part.types && part.types.toLowerCase() === ui.char.toLowerCase());
-        if (ui.kind === "object" && (ui.object as IPressedPart | undefined)?.screen === this.layerId)
-            return this.at((ui.object as IPressedPart).pressed);
-        return undefined;
+        const {screen, press} = (ui.kind === "object" && ui.object || {}) as Partial<IPressedPart>;
+        if (screen !== this.layerId || press === undefined)
+            return undefined;
+        const placed = this.presses.get(press);
+        this.presses.delete(press);
+        return placed;
     }
 
     private at(id: string | null): IPlacedPart | undefined {
         return this.placed.find(({region}) => region.id === id);
     }
 
-    private goTo({region}: IPlacedPart) {
+    private goTo({part, region}: IPlacedPart) {
         this.currentId = region.id;
         voxmate.ui.moveTo(this.layerId, region.id);
+        part.enter?.({x: region.x + region.width / 2, y: region.y + region.height / 2});
     }
 
-    private onEvent(event: PlaneEvent) {
-        if (event.type === "hover" && event.regionId !== null)
-            this.currentId = event.regionId;
-        else if (event.type === "activate")
-            voxmate.input.rejectObject(JSON.stringify({screen: this.layerId, pressed: event.regionId} as IPressedPart));
+    private onEvent(event: PlaneEvent, placed: IPlacedPart[]) {
+        if (event.type === "twoFingerSwipe")
+            return;
+        const touched = placed.find(({region}) => region.id === event.regionId);
+        if (!touched)
+            return;
+        if (event.type === "hover") {
+            this.currentId = touched.region.id;
+            touched.part.enter?.(event);
+            return;
+        }
+        this.presses.set(++this.pressCount, touched);
+        voxmate.input.rejectObject(JSON.stringify({screen: this.layerId, press: this.pressCount} as IPressedPart));
     }
 }

@@ -148,8 +148,14 @@ class Tip extends ScreenActivity<number> {
 - A `button` takes a double-tap. A `key` works when the finger lifts, and the same character from a computer keyboard presses it too.
 - What a handler returns is spoken, and typing goes on meanwhile. After a button its name is read again, with its new state.
 - `chosen` and `disabled` are said after the name and shown without relying on colour. `name` is what to say when it differs from what to show.
+- `framed` draws a frame around a text, or leaves it away from a button or key.
+- `onOpened()` runs once the title has been said.
 - `row(parts, 2)` is twice as tall as the others, and `{wide: 2}` twice as wide.
 - `picture("~cat.png", "A cat asleep")` always needs its description.
+- `quiet: true` keeps the phone from saying a part's name, for example because `enter` plays a sound of its own when a finger comes in. `feel` chooses the vibration, or `"none"`.
+- `enter` also gets the point where the finger came in, in thousandths of the screen's width and height.
+- `swipes: false` on the screen gives a finger's every stroke to the parts, at once. Leaving then takes a swipe left with two fingers.
+- `speakAfterMs` on the screen lets a finger rest before a name is spoken.
 - `sensitive: true` keeps the whole screen private. Keys still show their own character.
 
 Nobody has to touch the screen: swiping up and down goes through the parts, swiping right or a double-tap anywhere chooses, and swiping left leaves.

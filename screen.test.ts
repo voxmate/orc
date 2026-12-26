@@ -41,7 +41,7 @@ const phone = vi.hoisted(() => {
         },
         explore(name: string) {
             phone.heard.push(name);
-            phone.front.onEvent({type: "hover", layerId: phone.front.id, regionId: phone.region(name).id});
+            phone.front.onEvent({type: "hover", layerId: phone.front.id, regionId: phone.region(name).id, x: 10, y: 20});
         }
     };
     (globalThis as Record<string, unknown>)["localStorage"] = {getItem: () => "9", setItem: none};
@@ -298,6 +298,54 @@ test("what a private screen answers stays on the phone too", async () => {
     });
     await after(() => phone.touch("7"));
     expect(phone.privately).toEqual(["PIN", "7"]);
+});
+
+test("a press belongs to the screen that the finger touched", async () => {
+    const pressed: string[] = [];
+    let isTurned = false;
+    class Turning extends ScreenActivity {
+        protected screen(): IScreen {
+            const [first, second] = isTurned ? ["b", "a"] : ["a", "b"];
+            return {rows: [[button(first, () => void pressed.push(first)), button(second, () => void pressed.push(second))]]};
+        }
+
+        turn() {
+            isTurned = true;
+            this.redraw();
+        }
+    }
+    const turning = new Turning();
+    await open(turning);
+    const {onEvent, id, plane} = phone.front;
+    const [first] = plane.regions;
+    await after(() => {
+        turning.turn();
+        onEvent({type: "activate", layerId: id, regionId: first.id});
+    });
+    expect(pressed).toEqual(["a"]);
+});
+
+test("a quiet part has no name to speak, and can answer the finger itself", async () => {
+    const entered: any[] = [];
+    await open(new class extends ScreenActivity {
+        protected screen(): IScreen {
+            return {
+                swipes: false, speakAfterMs: 250, rows: [[
+                    key("a", () => undefined, {quiet: true, feel: "none", enter: ({x, y}) => entered.push([x, y])}),
+                    key("b", () => undefined)
+                ]]
+            };
+        }
+    });
+    const {swipes, speakAfterMs, regions: [quiet, usual]} = phone.front.plane;
+    expect([swipes, speakAfterMs]).toEqual([false, 250]);
+    expect(quiet).toMatchObject({label: "a", quiet: true, haptic: "none"});
+    expect(usual).not.toHaveProperty("haptic");
+    expect(usual).not.toHaveProperty("quiet");
+
+    phone.front.onEvent({type: "hover", layerId: phone.front.id, regionId: quiet.id, x: 10, y: 20});
+    await after(() => phone.gesture(Gesture.Up), () => phone.gesture(Gesture.Up));
+    expect(entered).toEqual([[10, 20], [250, 500]]);
 });
 
 test("a swipe left leaves", async () => {

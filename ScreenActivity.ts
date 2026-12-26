@@ -13,6 +13,9 @@ export abstract class ScreenActivity<T = void> extends RollActivity<T> {
             this.sound(Sound.Bad);
     }
 
+    protected async onOpened(): Promise<void> {
+    }
+
     protected redraw() {
         if (this.isActive)
             this.view.show();
@@ -22,6 +25,7 @@ export abstract class ScreenActivity<T = void> extends RollActivity<T> {
         this.view.show();
         const {title, sensitive} = this.screen();
         const interruption = title ? await this.sayDynamicInfo(title, {sensitive}) : null;
+        await this.onOpened();
         if (interruption)
             await this.answer(interruption);
 
