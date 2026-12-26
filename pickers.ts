@@ -230,7 +230,7 @@ export class PickOneActivity<T> extends Activity<T> {
         return this.asSayGroup(itemNamePrompt);
     }
 
-    private forwardRejectedInput(ui: UserInput | null, config: IPickerConfig<any>) {
+    protected forwardRejectedInput(ui: UserInput | null, config: IPickerConfig<any>) {
 
         if (!ui || ui.kind == "gesture")
             return;
