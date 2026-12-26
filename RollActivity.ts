@@ -534,6 +534,18 @@ export abstract class RollActivity<T = any> extends Activity<T> {
 
     }
 
+    async mayLeave(hasUnsavedEntry: boolean): Promise<boolean> {
+        if (!hasUnsavedEntry)
+            return true;
+
+        const question = new class extends RollActivity<boolean> {
+            protected async run() {
+                return await this.confirm("Leave without saving?", true);
+            }
+        };
+        return !!await this.exec(question);
+    }
+
     protected async goto(ident: string, payload?: any, version?: number): Promise<any | undefined> {
 
         try {

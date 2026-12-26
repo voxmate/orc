@@ -172,6 +172,8 @@ function isInvalid(validation: FormFieldValidationResult) {
 class FormActivity extends RollActivity {
 
     private responses: Record<string, any> = {};
+    private readonly initialResponses: Record<string, any>;
+    private currentField: string | null = null;
 
     constructor(private readonly form: IForm) {
         super();
@@ -184,6 +186,11 @@ class FormActivity extends RollActivity {
                 this.responses[field] = null;
             }
         }
+        this.initialResponses = {...this.responses};
+    }
+
+    private get hasUnsavedEntry(): boolean {
+        return Object.keys(this.responses).some(field => this.responses[field] !== this.initialResponses[field]);
     }
 
     private async editFormField(field: string, typed: KeyPressUserInput | null = null) {
@@ -236,10 +243,7 @@ class FormActivity extends RollActivity {
 
     private async fillResponses(): Promise<boolean | undefined> {
 
-        await this.sayDynamicInfo(this.form.prompt);
-
         const fields = Object.keys(this.form.fields);
-        let currentField: string | null = null;
 
         while (this.isActive) {
 
@@ -254,7 +258,7 @@ class FormActivity extends RollActivity {
 
                 const option = dex.add(async () => {
 
-                    currentField = field;
+                    this.currentField = field;
 
                     const value = this.responses[field];
                     const validation = this.validateField(field);
@@ -403,11 +407,11 @@ class FormActivity extends RollActivity {
                     await this.announceFirstValidationError();
                 }
             }, async () => {
-                return true;
+                return this.ready || undefined;
             });
 
-            if (currentField) {
-                let idx = fields.indexOf(currentField);
+            if (this.currentField) {
+                let idx = fields.indexOf(this.currentField);
                 let option = options[idx];
                 dex.rotateIntoFocus(option);
             }
@@ -422,9 +426,11 @@ class FormActivity extends RollActivity {
 
                 if (e instanceof PickerRejectedInput) {
                     if (e.ui && e.ui.kind == "keyPress") {
-                        if (e.ui.keyKind === KeyKind.Regular) {
-                            await this.editFormField(currentField!, e.ui);
-                        } else return undefined;
+                        if (e.ui.keyKind === KeyKind.Escape)
+                            return undefined;
+                        if (e.ui.keyKind === KeyKind.Regular)
+                            await this.editFormField(this.currentField!, e.ui);
+                        else this.sound(Sound.EndContent);
                     }
                 } else {
                     throw e;
@@ -485,16 +491,13 @@ class FormActivity extends RollActivity {
     }
 
     protected override async run() {
+        await this.sayDynamicInfo(this.form.prompt);
+
         while (this.isActive) {
-            const ok = await this.fillResponses();
-
-            console.log("READY", this.ready);
-
-            if (ok && this.ready)
+            if (await this.fillResponses())
                 return this.responses;
 
-            this.sound(Sound.Bad);
-            if (await this.confirm("Are you sure you want to skip this form?"))
+            if (await this.mayLeave(this.hasUnsavedEntry))
                 return undefined;
         }
     }

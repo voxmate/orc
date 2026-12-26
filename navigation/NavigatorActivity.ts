@@ -24,7 +24,7 @@ export abstract class NavigatorActivity<T = any> extends RollActivity<T> {
         return false;
     }
 
-    async handleRepeatedBump(gesture: Gesture): Promise<void> {
+    async handleRepeatedBump(gesture: Gesture): Promise<"stay" | void> {
 
     }
 
@@ -68,8 +68,9 @@ export abstract class NavigatorActivity<T = any> extends RollActivity<T> {
                                 bump = ng.loc;
                                 ng.stepBackToGrid();
                             } else {
-                                await this.handleRepeatedBump(ui.gesture);
-                                return;
+                                if (await this.handleRepeatedBump(ui.gesture) !== "stay")
+                                    return;
+                                bump = null;
                             }
                         } else {
                             bump = null;
