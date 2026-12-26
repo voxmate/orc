@@ -112,6 +112,57 @@ Give a function to fetch the secret only when it is asked for. `{spell: false}` 
 
 A text field of a form with `sensitive: true` works the same way: once it is filled in, the form says only its name and plays the sound. Swiping right offers to read it out loud, to change it and, unless it is required, to clear it.
 
+## Screens
+
+A `ScreenActivity` puts buttons, keys, text and pictures on the screen, for people who see a little and for fingers that listen. You say what is there, and Voxmate decides where: it fills any phone, in the contrast the user has chosen, with type as large as fits.
+
+```ts
+import {ScreenActivity} from "@voxmate/orc/ScreenActivity";
+import {button, grid, IScreen, key, text} from "@voxmate/orc/screen";
+
+class Tip extends ScreenActivity<number> {
+    private amount = "";
+    private isRounded = false;
+
+    protected screen(): IScreen {
+        return {
+            title: "How much was the meal?",
+            rows: [
+                [text(this.amount || "0")],
+                grid(3, [..."123456789"].map(digit => key(digit, () => this.enter(digit)))),
+                [key("0", () => this.enter("0")), button("Clear", () => void (this.amount = ""))],
+                [button("Round up", () => void (this.isRounded = !this.isRounded), {chosen: this.isRounded})],
+                [button("Done", () => this.end(Number(this.amount)))]
+            ]
+        };
+    }
+
+    private enter(digit: string) {
+        this.amount += digit;
+        return digit;
+    }
+}
+```
+
+- `screen()` describes what is there now. It is asked again after every press, so there is nothing to update by hand. `redraw()` does the same when something else has changed.
+- A `button` takes a double-tap. A `key` works when the finger lifts, and the same character from a computer keyboard presses it too.
+- What a handler returns is spoken, and typing goes on meanwhile. After a button its name is read again, with its new state.
+- `chosen` and `disabled` are said after the name and shown without relying on colour. `name` is what to say when it differs from what to show.
+- `row(parts, 2)` is twice as tall as the others, and `{wide: 2}` twice as wide.
+- `picture("~cat.png", "A cat asleep")` always needs its description.
+- `sensitive: true` keeps the whole screen private. Keys still show their own character.
+
+Nobody has to touch the screen: swiping up and down goes through the parts, swiping right or a double-tap anywhere chooses, and swiping left leaves.
+
+An activity with swipes of its own shows a `Screen` beside them: `show()` it, give every input to `takes()` first, and call `moveAway()` before reading out a place that isn't a part of the screen. `sudoku` does this with its board.
+
+In a test, `touch` presses a part by its name:
+
+```yaml
+  - touch: "7"
+  - touch: "Done"
+```
+
 ## Leaving a form
 
 When somebody leaves a form after entering something, `fillForm` asks "Leave without saving?" and starts at No. After a yes it returns `undefined`. Screens of your own can ask the same:

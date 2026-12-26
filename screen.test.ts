@@ -1,0 +1,290 @@
+import {afterEach, beforeEach, expect, test, vi} from "vitest";
+
+const phone = vi.hoisted(() => {
+    const none = () => undefined;
+    const phone = {
+        sequence: 0,
+        layers: [] as { id: string, plane: any, onEvent: (event: any) => void }[],
+        heard: [] as string[],
+        sounds: [] as number[],
+        deliver: none as (ui: any) => void,
+        finishSay: null as null | ((result: any) => void),
+        saysWait: false,
+
+        get front() {
+            return phone.layers[phone.layers.length - 1];
+        },
+        endSay() {
+            phone.finishSay?.({interrupted: false});
+            phone.finishSay = null;
+        },
+        input(ui: any) {
+            const full = {isInterrupt: false, sequence: ++phone.sequence, origin: Date.now(), ...ui};
+            if (!phone.finishSay)
+                return phone.deliver(full);
+            const finish = phone.finishSay;
+            phone.finishSay = null;
+            phone.deliver({...full, isInterrupt: true});
+            finish({interrupted: true, interruptionInput: full});
+        },
+        gesture: (gesture: number) => phone.input({kind: "gesture", gesture, source: 1}),
+        type: (char: string) => phone.input({kind: "keyPress", char, keyKind: 0, shift: false}),
+        region: (name: string) => phone.front.plane.regions.find((region: any) => region.label === name),
+        touch(name: string) {
+            const region = phone.region(name);
+            if (region.types)
+                return phone.type(region.types);
+            if (region.activation === "doubleTap")
+                phone.explore(name);
+            phone.front.onEvent({type: "activate", layerId: phone.front.id, regionId: region.id});
+        },
+        explore(name: string) {
+            phone.heard.push(name);
+            phone.front.onEvent({type: "hover", layerId: phone.front.id, regionId: phone.region(name).id});
+        }
+    };
+    (globalThis as Record<string, unknown>)["localStorage"] = {getItem: () => "9", setItem: none};
+    (globalThis as Record<string, unknown>)["voxmate"] = {
+        environment: {info: () => ({device: {platform: "simulator"}, features: ["beta-update-6"]})},
+        system: {telemetry: {error: none}},
+        settings: {getVoxmateSettings: async () => ({})},
+        events: {subscribe: () => none},
+        input: {
+            subscribe: (handler: (ui: any) => void) => {
+                phone.deliver = handler;
+                return none;
+            },
+            rejectObject: (json: string) => phone.input({kind: "object", object: JSON.parse(json)}),
+            setVoiceInputMode: none,
+            setGestureScopingIntent: none,
+            setCommandScopingIntent: none,
+            setRecordingScopingIntent: none
+        },
+        ui: {
+            showPlane: (plane: any, onEvent: (event: any) => void) => {
+                const old = phone.layers.find(({id}) => id === plane.replaces);
+                if (old) {
+                    Object.assign(old, {plane, onEvent});
+                    return old.id;
+                }
+                const layer = {id: `plane-${++phone.sequence}`, plane, onEvent};
+                phone.layers.push(layer);
+                return layer.id;
+            },
+            clearPlane: (id: string) => {
+                phone.layers = phone.layers.filter(layer => layer.id !== id);
+                return true;
+            },
+            moveTo: (id: string, regionId: string) => {
+                if (phone.front?.id !== id)
+                    return false;
+                phone.heard.push(phone.front.plane.regions.find((region: any) => region.id === regionId).label);
+                return true;
+            }
+        },
+        audio: {
+            sound: (sound: number) => void phone.sounds.push(sound),
+            haptic: none,
+            say: (text: any) => {
+                phone.heard.push(text);
+                if (!phone.saysWait)
+                    return Promise.resolve({interrupted: false});
+                return new Promise(resolve => phone.finishSay = resolve);
+            }
+        },
+        task: {hold: () => none}
+    };
+    return phone;
+});
+
+import {Gesture, Sound} from "@voxmate/voxmate";
+import {Activity, Orchestrator} from "./orc";
+import {button, grid, IScreen, key, nameOf, picture, placeParts, row, text} from "./screen";
+import {ScreenActivity} from "./ScreenActivity";
+import {flushMicrotasks} from "./testHelpers";
+
+class TopActivityOrchestrator extends Orchestrator {
+    private turn: any;
+
+    override getContext(): any {
+        return {activity: this.getTopActivity(), turn: this.turn};
+    }
+
+    override async wrap(context: any, fn: () => any): Promise<any> {
+        const previous = this.turn;
+        this.turn = context.turn;
+        try {
+            return await fn();
+        } finally {
+            this.turn = previous;
+        }
+    }
+}
+
+class Pad extends ScreenActivity<string> {
+    private entered = "";
+    private unsure = false;
+
+    protected screen(): IScreen {
+        return {
+            title: "Number pad",
+            rows: [
+                [text(this.entered || "Empty")],
+                grid(3, "123456789".split("").map(digit => key(digit, () => this.enter(digit), {disabled: digit === "5"}))),
+                [
+                    button("Unsure", () => void (this.unsure = !this.unsure), {chosen: this.unsure}),
+                    button("Help", () => this.exec(new Note())),
+                    key("Done", () => this.end(this.entered))
+                ]
+            ]
+        };
+    }
+
+    private enter(digit: string) {
+        this.entered += digit;
+        return digit;
+    }
+}
+
+class Note extends Activity<void> {
+    protected override async run() {
+        await this.sayInfo("Some help");
+    }
+}
+
+async function settle() {
+    for (let i = 0; i < 20; ++i)
+        await flushMicrotasks();
+}
+
+let result = {value: undefined as any, isDone: true};
+
+async function open(activity: Activity<any>) {
+    result = {value: undefined, isDone: false};
+    void new TopActivityOrchestrator().start(activity).then(value => {
+        result.value = value;
+        result.isDone = true;
+    }).catch(() => undefined);
+    await settle();
+}
+
+async function after(...actions: (() => void)[]): Promise<string[]> {
+    phone.heard.length = 0;
+    phone.sounds.length = 0;
+    for (const action of actions) {
+        action();
+        await settle();
+    }
+    return phone.heard.splice(0);
+}
+
+const shown = () => phone.front.plane.regions[0].component.text;
+
+afterEach(async () => {
+    phone.saysWait = false;
+    phone.endSay();
+    await settle();
+    if (!result.isDone)
+        phone.gesture(Gesture.Left);
+    await settle();
+    expect(result.isDone).toBe(true);
+});
+
+beforeEach(() => {
+    phone.layers = [];
+    phone.heard.length = 0;
+    phone.saysWait = false;
+    phone.finishSay = null;
+});
+
+test("parts fill the screen without gaps and without overlaps", () => {
+    const placed = placeParts({
+        title: "Pad", rows: [row([text("Hello")], 2), grid(3, "123456".split("").map(digit => key(digit, () => undefined))),
+            [button("Wide", () => undefined, {wide: 2}), button("Narrow", () => undefined)]]
+    }).map(({region}) => region);
+    expect(placed).toHaveLength(9);
+    expect(placed.reduce((area, {width, height}) => area + width * height, 0)).toBeCloseTo(1_000_000);
+    expect(placed[0]).toMatchObject({x: 0, y: 0, width: 1000, height: 400});
+    expect(placed[7].width / placed[8].width).toBeCloseTo(2);
+    expect(Math.max(...placed.map(({y, height}) => y + height))).toBeCloseTo(1000);
+});
+
+test("every part has a name that says its state", () => {
+    const nothing = () => undefined;
+    expect(nameOf(button("Unsure", nothing, {chosen: true}))).toBe("Unsure, chosen");
+    expect(nameOf(key("5", nothing, {name: "Five", disabled: true}))).toBe("Five, not available");
+    expect(nameOf(picture("~cat.png", "A cat"))).toBe("A cat");
+    expect(() => nameOf(picture("~cat.png", " "))).toThrow("needs a name");
+});
+
+test("a private screen reads its names on the phone and still shows its keys", () => {
+    const [entered, seven] = placeParts({
+        title: "PIN", sensitive: true, rows: [[text("1234")], [key("7", () => undefined)]]
+    }).map(({region}) => region);
+    expect(entered).toMatchObject({sensitive: true});
+    expect(entered).not.toHaveProperty("showText");
+    expect(seven).toMatchObject({sensitive: true, showText: "7", types: "7"});
+});
+
+test("keys and a computer keyboard type into the same screen", async () => {
+    await open(new Pad());
+    expect(phone.heard).toEqual(["Number pad"]);
+    expect(await after(() => phone.touch("1"), () => phone.type("2"))).toEqual(["1", "2"]);
+    expect(shown()).toBe("12");
+    await after(() => phone.touch("Done"));
+    expect(result).toEqual({value: "12", isDone: true});
+    expect(phone.layers).toEqual([]);
+});
+
+test("keys typed while the last one is read out all count, in order", async () => {
+    await open(new Pad());
+    phone.saysWait = true;
+    phone.touch("1");
+    await settle();
+    phone.touch("2");
+    phone.touch("3");
+    phone.touch("4");
+    await settle();
+    phone.endSay();
+    await settle();
+    phone.endSay();
+    await settle();
+    expect(shown()).toBe("1234");
+});
+
+test("swipes go through all parts, choose and share their place with the finger", async () => {
+    await open(new Pad());
+    const [down, up, right] = [Gesture.Down, Gesture.Up, Gesture.Right].map(gesture => () => phone.gesture(gesture));
+    expect(await after(down, down)).toEqual(["1", "2"]);
+    expect(await after(right)).toEqual(["2"]);
+    expect(shown()).toBe("2");
+    expect(await after(() => phone.explore("7"), down)).toEqual(["7", "8"]);
+    expect(await after(() => phone.touch("3"), up)).toEqual(["3", "2"]);
+
+    expect(await after(up, up, up)).toEqual(["1", "23", "Done"]);
+    expect(phone.sounds).toEqual([Sound.Separator]);
+    expect(await after(() => phone.explore("4"), down)).toEqual(["4", "6"]);
+});
+
+test("what changes its state says so, and what isn't available does too", async () => {
+    await open(new Pad());
+    expect(await after(() => phone.touch("Unsure"))).toEqual(["Unsure", "Unsure, chosen"]);
+    expect(phone.region("Unsure, chosen").component.chosen).toBe(true);
+    expect(await after(() => phone.gesture(Gesture.Right))).toEqual(["Unsure"]);
+
+    expect(await after(() => phone.type("5"))).toEqual(["5, not available"]);
+    expect(phone.sounds).toEqual([Sound.Bad]);
+    expect(shown()).toBe("Empty");
+});
+
+test("coming back from somewhere else reads where the user is", async () => {
+    await open(new Pad());
+    expect(await after(() => phone.touch("Help"))).toEqual(["Help", "Some help", "Help"]);
+});
+
+test("a swipe left leaves", async () => {
+    await open(new Pad());
+    await after(() => phone.gesture(Gesture.Left));
+    expect(result.isDone).toBe(true);
+    expect(phone.layers).toEqual([]);
+});
