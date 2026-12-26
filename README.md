@@ -154,6 +154,8 @@ class Tip extends ScreenActivity<number> {
 
 Nobody has to touch the screen: swiping up and down goes through the parts, swiping right or a double-tap anywhere chooses, and swiping left leaves.
 
+While another activity runs on top, the screen steps aside, so that a menu gets every swipe and double-tap as usual.
+
 An activity with swipes of its own shows a `Screen` beside them: `show()` it, give every input to `takes()` first, and call `moveAway()` before reading out a place that isn't a part of the screen. `sudoku` does this with its board.
 
 In a test, `touch` presses a part by its name:

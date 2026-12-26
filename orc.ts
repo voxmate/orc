@@ -990,6 +990,7 @@ export abstract class Activity<T = any> {
     private readonly _promises: IVoxmatePromise<any>[] = [];
     private readonly _holds: DeregisterFunction[] = [];
     private readonly _ends: DeregisterFunction[] = [];
+    private readonly _covers: (() => () => void)[] = [];
 
     private _outcome: Outcome<T> = RUNNING;
     private readonly _endPromise = new ControllablePromise<any>();
@@ -1049,6 +1050,8 @@ export abstract class Activity<T = any> {
             suspendNavigationAfterExecute = true;
         }
 
+        const uncovers = this._covers.map(cover => cover());
+
         try {
             return await this.orchestrator.exec(activity as any, newContext);
         } catch (e) {
@@ -1057,7 +1060,13 @@ export abstract class Activity<T = any> {
         } finally {
             if (suspendNavigationAfterExecute)
                 this.orchestrator.suspendNavigation();
+            for (const uncover of uncovers)
+                uncover();
         }
+    }
+
+    onCovered(cover: () => () => void) {
+        this._covers.push(cover);
     }
 
     /*

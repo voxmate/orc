@@ -156,6 +156,14 @@ export class Screen {
 
     constructor(private readonly activity: Activity, private readonly draw: () => IScreen) {
         activity.onEnd(() => this.hide());
+        activity.onCovered(() => {
+            const wasShown = !!this.layerId;
+            this.hide();
+            return () => {
+                if (wasShown && activity.isActive)
+                    this.show();
+            };
+        });
     }
 
     show() {

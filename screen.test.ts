@@ -146,8 +146,11 @@ class Pad extends ScreenActivity<string> {
     }
 }
 
+let layersDuringNote = -1;
+
 class Note extends Activity<void> {
     protected override async run() {
+        layersDuringNote = phone.layers.length;
         await this.sayInfo("Some help");
     }
 }
@@ -277,9 +280,11 @@ test("what changes its state says so, and what isn't available does too", async 
     expect(shown()).toBe("Empty");
 });
 
-test("coming back from somewhere else reads where the user is", async () => {
+test("the screen steps aside for another activity and then reads where the user is", async () => {
     await open(new Pad());
     expect(await after(() => phone.touch("Help"))).toEqual(["Help", "Some help", "Help"]);
+    expect(layersDuringNote).toBe(0);
+    expect(phone.layers).toHaveLength(1);
 });
 
 test("a swipe left leaves", async () => {
