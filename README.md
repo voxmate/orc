@@ -150,9 +150,9 @@ class Tip extends ScreenActivity<number> {
 - `chosen` and `disabled` are said after the name and shown without relying on colour. `name` is what to say when it differs from what to show.
 - `row(parts, 2)` is twice as tall as the others, and `{wide: 2}` twice as wide.
 - `picture("~cat.png", "A cat asleep")` always needs its description.
-- `sensitive: true` keeps the whole screen private. Keys still show their own character.
+- `sensitive: true` keeps the whole screen private. Keys still show their own character. Buttons, text and pictures show "Private", unless you give them a harmless `showText`.
 
-Nobody has to touch the screen: swiping up and down goes through the parts, swiping right or a double-tap anywhere chooses, and swiping left leaves.
+Nobody has to touch the screen: swiping up and down goes through the parts, swiping right or a double-tap anywhere chooses, and swiping left or Escape leaves. When a press puts other buttons on the screen, hasty presses that came before are dropped, so that nobody chooses what they haven't heard.
 
 While another activity runs on top, the screen steps aside, so that a menu gets every swipe and double-tap as usual.
 

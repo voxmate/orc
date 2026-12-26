@@ -100,7 +100,7 @@ const phone = vi.hoisted(() => {
     return phone;
 });
 
-import {Gesture, Sound} from "@voxmate/voxmate";
+import {Gesture, KeyKind, Sound} from "@voxmate/voxmate";
 import {Activity, Orchestrator} from "./orc";
 import {button, grid, IScreen, key, nameOf, picture, placeParts, row, text} from "./screen";
 import {ScreenActivity} from "./ScreenActivity";
@@ -232,6 +232,17 @@ test("a private screen reads its names on the phone and still shows its keys", (
     expect(seven).toMatchObject({sensitive: true, showText: "7", types: "7"});
 });
 
+test("a private button shows its words only if the voxlet says that they are harmless", () => {
+    const nothing = () => undefined;
+    const regions = (sensitive: boolean, ...parts: any[]) => placeParts({sensitive, rows: [parts]}).map(({region}) => region);
+    const [account, done] = regions(true, button("Bank, hunter2", nothing), button("Done", nothing, {showText: "Done"}));
+    expect(account).toMatchObject({sensitive: true, label: "Bank, hunter2"});
+    expect(account).not.toHaveProperty("showText");
+    expect(done).toMatchObject({sensitive: true, showText: "Done"});
+    for (const region of regions(false, button("hunter2", nothing, {sensitive: true}), key("7", nothing, {sensitive: true})))
+        expect(region).not.toHaveProperty("showText");
+});
+
 test("keys and a computer keyboard type into the same screen", async () => {
     await open(new Pad());
     expect(phone.heard).toEqual(["Number pad"]);
@@ -300,9 +311,43 @@ test("what a private screen answers stays on the phone too", async () => {
     expect(phone.privately).toEqual(["PIN", "7"]);
 });
 
-test("a swipe left leaves", async () => {
+test("a swipe left and Escape leave", async () => {
+    const waysOut = [() => phone.gesture(Gesture.Left), () => phone.input({kind: "keyPress", char: "", keyKind: KeyKind.Escape, shift: false})];
+    for (const leave of waysOut) {
+        await open(new Pad());
+        await after(leave);
+        expect(result.isDone).toBe(true);
+        expect(phone.layers).toEqual([]);
+    }
+});
+
+test("after an interruption the user hears where they are", async () => {
     await open(new Pad());
-    await after(() => phone.gesture(Gesture.Left));
-    expect(result.isDone).toBe(true);
-    expect(phone.layers).toEqual([]);
+    const poke = () => phone.gesture(Gesture.Poke);
+    expect(await after(poke)).toEqual(["Number pad"]);
+    await after(() => phone.explore("7"));
+    expect(await after(poke)).toEqual(["7"]);
+});
+
+test("a hasty press never chooses what came in the place of the button", async () => {
+    let answer: () => void = () => undefined;
+    const chosen: string[] = [];
+    await open(new class extends ScreenActivity {
+        private isOffered = false;
+
+        protected screen(): IScreen {
+            const next = button("Next", async () => {
+                chosen.push("Next");
+                await new Promise<void>(resolve => answer = resolve);
+                this.isOffered = true;
+            });
+            return {title: "Shop", rows: [[this.isOffered ? button("Buy", () => void chosen.push("Buy")) : next]]};
+        }
+    });
+    const right = () => phone.gesture(Gesture.Right);
+    await after(() => phone.gesture(Gesture.Down), right);
+    expect(await after(right, () => phone.touch("Next"), right, () => answer())).toEqual(["Next", "Buy"]);
+    expect(chosen).toEqual(["Next"]);
+    await after(right);
+    expect(chosen).toEqual(["Next", "Buy"]);
 });

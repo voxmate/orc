@@ -1,4 +1,4 @@
-import {Gesture, Sound, UserInput} from "@voxmate/voxmate";
+import {Gesture, KeyKind, Sound, UserInput} from "@voxmate/voxmate";
 import {RollActivity} from "./RollActivity";
 import {IScreen, Screen} from "./screen";
 
@@ -20,18 +20,23 @@ export abstract class ScreenActivity<T = void> extends RollActivity<T> {
 
     protected override async run(): Promise<T | null | undefined | void> {
         this.view.show();
+        await this.sayTitle();
+        while (this.isActive)
+            await this.answer(await this.get());
+    }
+
+    private async sayTitle(): Promise<void> {
         const {title, sensitive} = this.screen();
         const interruption = title ? await this.sayDynamicInfo(title, {sensitive}) : null;
         if (interruption)
             await this.answer(interruption);
-
-        while (this.isActive)
-            await this.answer(await this.get());
     }
 
     private async answer(ui: UserInput) {
         if (await this.view.takes(ui))
             return;
+        if (ui.kind === "keyPress" && ui.keyKind === KeyKind.Escape)
+            return this.cancel();
         if (ui.kind !== "gesture")
             return this.onOtherInput(ui);
         switch (ui.gesture) {
@@ -42,6 +47,8 @@ export abstract class ScreenActivity<T = void> extends RollActivity<T> {
             case Gesture.Right:
             case Gesture.DoubleTap:
                 return this.view.pressCurrent();
+            case Gesture.Poke:
+                return this.view.current ? this.view.readCurrent() : this.sayTitle();
             default:
                 return this.onOtherInput(ui);
         }
