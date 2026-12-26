@@ -48,7 +48,7 @@ const hoisted = vi.hoisted(() => {
 });
 
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
-import {Activity, CascadeEnd, IntrinsicError, isMissingPermission, Orchestrator, ThunkActivity} from "./orc";
+import {Activity, CascadeEnd, IntrinsicError, isAiRefused, isMissingPermission, Orchestrator, ThunkActivity} from "./orc";
 import {RollActivity} from "./RollActivity";
 import {flushMicrotasks} from "./testHelpers";
 
@@ -895,4 +895,11 @@ describe("RollActivity.goto", () => {
 
         expect(system.goto.mock.calls).toEqual([["editor", undefined, undefined, 7], ["dialpad", undefined, undefined, 6]]);
     });
+});
+
+test("only an AI question that was refused is one whose message the user may hear", () => {
+    const named = (name: string, more = {}) => Object.assign(new Error("You are out of credits."), {name, code: "credits", ...more});
+    expect(isAiRefused(named("AiRefusedError"))).toBe(true);
+    for (const other of [named("Error"), named("PermissionDeniedError"), new Error("credits"), {name: "AiRefusedError"}, "credits", null, undefined])
+        expect(isAiRefused(other)).toBe(false);
 });
