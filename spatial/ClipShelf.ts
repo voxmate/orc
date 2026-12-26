@@ -92,7 +92,15 @@ export class ClipShelf {
     private hurry(slot: Slot) {
         slot.awaited = true;
         if (!slot.live)
-            this.ensure(slot).catch(() => undefined); // fetch() meets the same trouble and reports it
+            this.ensure(slot).catch(reason => this.refuseInLine(slot, reason));
+    }
+
+    private refuseInLine(slot: Slot, reason: unknown) {
+        if (!this.queue.includes(slot))
+            return;
+        removeArrayElement(this.queue, slot);
+        this.slots.delete(slot.asset);
+        slot.arrival.reject(reason);
     }
 
     private startNext() {

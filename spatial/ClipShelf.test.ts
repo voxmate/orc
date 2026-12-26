@@ -140,6 +140,21 @@ describe("a file that cannot be had", () => {
         expect(world.loaded).toEqual(["~c", "~d", "~b"]);
     });
 
+    test("is reported at once to a player who waits, although three others are stuck on their way", async () => {
+        phone.hold("a", "b", "c", "d", "e");
+        const failure = expect(shelf.load("phase", files("a", "b", "c", "d", "e"), true)).rejects.toBe("offline");
+        await settle();
+        await phone.fail("d", "offline");
+        await failure;
+
+        const again = shelf.load("phase", files("a", "b", "c", "d", "e"), true);
+        for (const name of ["a", "b", "c", "e"])
+            await phone.deliver(name);
+        await again;
+        expect([...world.loaded].sort()).toEqual(["~a", "~b", "~c", "~d", "~e"]);
+        expect(world.called("loadClip")).toHaveLength(5);
+    });
+
     test("is all that is loaded when it is asked for again", async () => {
         phone.hold("b");
         const failure = expect(shelf.load("phase", files("a", "b", "c"), false)).rejects.toBe("offline");
