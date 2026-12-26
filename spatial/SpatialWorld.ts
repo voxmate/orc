@@ -474,7 +474,9 @@ export class SpatialWorld implements IStage, ISceneHost {
 
     private playDoor(door: string, open: boolean) {
         const {doorOpen, doorClose} = this.options.sounds;
-        this.director.playEffect(open ? doorOpen : doorClose, middleOf(this.map.door(door).line));
+        const sound = open ? doorOpen : doorClose;
+        if (sound)
+            this.director.playEffect(sound, middleOf(this.map.door(door).line));
     }
 
     // endregion

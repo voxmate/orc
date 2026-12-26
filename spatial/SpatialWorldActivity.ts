@@ -11,9 +11,19 @@ const SHARED_HELP = [
     "Everybody waits while it is open."
 ];
 
-const FAILURES: { [reason in LoadFailure]: string } = {
-    offline: "The story has to wait, because there is no internet connection.",
-    unavailable: "The story has to wait, because its sounds could not be loaded."
+export interface IWaitingTexts {
+    loading: string;
+    retry: string;
+    failures: { [reason in LoadFailure]: string };
+}
+
+const WAITING_FOR_THE_STORY: IWaitingTexts = {
+    loading: "The story is loading.",
+    retry: "Try loading the story again",
+    failures: {
+        offline: "The story has to wait, because there is no internet connection.",
+        unavailable: "The story has to wait, because its sounds could not be loaded."
+    }
 };
 
 // A shorter wait needs no words.
@@ -85,12 +95,16 @@ export abstract class SpatialWorldActivity<T = any> extends RollActivity<T> {
     protected addMenuEntries(_menu: Rolodex): void {
     }
 
-    protected abstract openJournal(): Promise<void>;
+    protected openJournal?(): Promise<void>;
 
     protected abstract openSettings(): Promise<void>;
 
     protected worldHelp(): string[] {
         return [];
+    }
+
+    protected get waitingTexts(): IWaitingTexts {
+        return WAITING_FOR_THE_STORY;
     }
 
     // Before the player leaves through the menu.
@@ -212,7 +226,7 @@ export abstract class SpatialWorldActivity<T = any> extends RollActivity<T> {
             return;
         this.cancelNotice = this.setOwnTimeout(async () => {
             if (this.asides === 0)
-                await this.remark("The story is loading.");
+                await this.remark(this.waitingTexts.loading);
         }, PATIENCE_MS);
     }
 
@@ -237,9 +251,10 @@ export abstract class SpatialWorldActivity<T = any> extends RollActivity<T> {
     private showMenu(): Promise<unknown> {
         const menu = this.roll().setTitle("Menu");
 
-        menu.add("Try loading the story again", async () => () => this.retry())
+        menu.add(this.waitingTexts.retry, async () => () => this.retry())
             .showWhen(async () => this.story === "failed");
-        menu.add("Journal", () => this.openJournal());
+        if (this.openJournal)
+            menu.add("Journal", () => this.openJournal!());
         menu.add("Wait for the next bell", async () => () => this.world.waitForBell())
             .showWhen(async () => this.story === "running");
         this.addMenuEntries(menu);
@@ -263,7 +278,7 @@ export abstract class SpatialWorldActivity<T = any> extends RollActivity<T> {
     }
 
     private async offerRetry(reason: LoadFailure): Promise<void> {
-        const question = `${FAILURES[reason]} Do you want to try again?`;
+        const question = `${this.waitingTexts.failures[reason]} Do you want to try again?`;
         if (await this.aside(() => this.confirm(question, false, true), {ducked: true}))
             this.retry();
         else

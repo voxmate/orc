@@ -112,6 +112,69 @@ Give a function to fetch the secret only when it is asked for. `{spell: false}` 
 
 A text field of a form with `sensitive: true` works the same way: once it is filled in, the form says only its name and plays the sound. Swiping right offers to read it out loud, to change it and, unless it is required, to clear it.
 
+## Screens
+
+A `ScreenActivity` puts buttons, keys, text and pictures on the screen, for people who see a little and for fingers that listen. You say what is there, and Voxmate decides where: it fills any phone, in the contrast the user has chosen, with type as large as fits.
+
+```ts
+import {ScreenActivity} from "@voxmate/orc/ScreenActivity";
+import {button, grid, IScreen, key, text} from "@voxmate/orc/screen";
+
+class Tip extends ScreenActivity<number> {
+    private amount = "";
+    private isRounded = false;
+
+    protected screen(): IScreen {
+        return {
+            title: "How much was the meal?",
+            rows: [
+                [text(this.amount || "0")],
+                grid(3, [..."123456789"].map(digit => key(digit, () => this.enter(digit)))),
+                [key("0", () => this.enter("0")), button("Clear", () => void (this.amount = ""))],
+                [button("Round up", () => void (this.isRounded = !this.isRounded), {chosen: this.isRounded})],
+                [button("Done", () => this.end(Number(this.amount)))]
+            ]
+        };
+    }
+
+    private enter(digit: string) {
+        this.amount += digit;
+        return digit;
+    }
+}
+```
+
+- `screen()` describes what is there now. It is asked again after every press, so there is nothing to update by hand. `redraw()` does the same when something else has changed.
+- A `button` takes a double-tap. A `key` works when the finger lifts, and the same character from a computer keyboard presses it too.
+- What a handler returns is spoken, and typing goes on meanwhile. After a button its name is read again, with its new state.
+- `chosen` and `disabled` are said after the name and shown without relying on colour. `name` is what to say when it differs from what to show.
+- `framed` draws a frame around a text, or leaves it away from a button or key.
+- `onOpened()` runs one time, after the title.
+- `row(parts, 2)` is twice as tall as the others, and `{wide: 2}` twice as wide.
+- `picture("~cat.png", "A cat asleep")` always needs its description.
+- `quiet: true` keeps the phone from saying a part's name, for example because `enter` plays a sound of its own when a finger comes in. `feel` chooses the vibration, or `"none"`.
+- `enter` also gets the point where the finger came in, in thousandths of the screen's width and height.
+- `swipes: false` on the screen gives a finger's every stroke to the parts, at once. Leaving then takes a swipe left with two fingers.
+- `speakAfterMs` on the screen lets a finger rest before a name is spoken.
+- `sensitive: true` keeps the whole screen private. Keys still show their own character. Buttons, text and pictures show "Private", unless you give them a harmless `showText`.
+
+Nobody has to touch the screen: swiping up and down goes through the parts, swiping right or a double-tap anywhere chooses, and swiping left or Escape leaves. When a press puts other buttons on the screen, hasty presses that came before are dropped, so that nobody chooses what they haven't heard.
+
+While another activity runs on top, the screen steps aside, so that a menu gets every swipe and double-tap as usual.
+
+An activity with swipes of its own shows a `Screen` beside them: `show()` it, give every input to `takes()` first, and call `moveAway()` before reading out a place that isn't a part of the screen. `sudoku` does this with its board.
+
+In a test, `touch` presses a part by its name:
+
+```yaml
+  - touch: "7"
+  - touch: "Done"
+```
+
+## Naming a square
+
+`nameOnCompass({i, j})` from `@voxmate/orc/navigation/compass` names a square of a grid of 3 by 3: "North Western" for the first column of the first row, "Central" for the middle. It fits `NavGrid` and `NavigatorActivity`, in which a swipe right leads to the next column. Never write such a list yourself: three of our games had left and right swapped that way.
+
 ## Leaving a form
 
 Somebody who knows a form doesn't have to hear it out: what they type goes into the current field, from the first letter on, even before the form has spoken.

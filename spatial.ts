@@ -5,6 +5,7 @@ export * from "./spatial/types";
 export {SpatialWorld} from "./spatial/SpatialWorld";
 export type {IPose, ISpatialWorldOptions} from "./spatial/SpatialWorld";
 export {SpatialWorldActivity} from "./spatial/SpatialWorldActivity";
+export type {IWaitingTexts} from "./spatial/SpatialWorldActivity";
 export type {IControllerHost, SpatialWorldController} from "./spatial/SpatialWorldController";
 
 export {CompassWalkUx} from "./spatial/CompassWalkUx";
@@ -12,6 +13,7 @@ export {ExploratoryPlaneUx} from "./spatial/ExploratoryPlaneUx";
 export {SwipeTurnUx} from "./spatial/SwipeTurnUx";
 
 export {PLAYER} from "./spatial/player";
+export {describeSight} from "./spatial/describing";
 export type {IConversation, SoundPlace, SpatialAudioDirector, VoiceMode} from "./spatial/SpatialAudioDirector";
 
 // For checking a map and a day without playing them.
