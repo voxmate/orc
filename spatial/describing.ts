@@ -13,7 +13,7 @@ const SIDES = [
     "behind you", "behind you, to the left", "to the left", "ahead, to the left"
 ];
 
-type Sight = { name: string, at: IWorldPoint };
+export type Sight = { name: string, at: IWorldPoint };
 
 // Where the player is, then what they can use right now, then the nearest thing they could walk to.
 export function describePosition(map: WorldMap, player: IWorldPoint & { facing: number },
@@ -46,7 +46,7 @@ function describeWithinReach(map: WorldMap, each: IInteractable): string {
         : `${nameOf(each)} is beside you.`;
 }
 
-function describeSight({name, at}: Sight, player: IWorldPoint & { facing: number }): string {
+export function describeSight({name, at}: Sight, player: IWorldPoint & { facing: number }): string {
     const distance = distanceFrom(player, at);
     if (distance < 1)
         return `${name} is beside you.`;

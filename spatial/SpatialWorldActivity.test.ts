@@ -33,7 +33,7 @@ import {CompassWalkUx} from "./CompassWalkUx";
 import {ExploratoryPlaneUx} from "./ExploratoryPlaneUx";
 import {FakeWorld} from "./fakeWorld";
 import {SpatialWorld} from "./SpatialWorld";
-import {SpatialWorldActivity} from "./SpatialWorldActivity";
+import {IWaitingTexts, SpatialWorldActivity} from "./SpatialWorldActivity";
 import {SwipeTurnUx} from "./SwipeTurnUx";
 import {IDaySpec, IInteractable, ILineSpec, ISoundSpec, IWorldMapSpec, SpatialEvent} from "./types";
 
@@ -167,6 +167,19 @@ class Village extends SpatialWorldActivity {
     }
 }
 
+class Stroll extends Village {
+
+    protected override get waitingTexts(): IWaitingTexts {
+        return {
+            loading: "The birds are on their way.",
+            retry: "Call the birds again",
+            failures: {offline: "The birds cannot come.", unavailable: "The birds are asleep."}
+        };
+    }
+}
+
+Object.defineProperty(Stroll.prototype, "openJournal", {value: undefined});
+
 // esbuild keeps ORC's context across an await in a voxlet, and vitest does not.
 class TestOrchestrator extends Orchestrator {
     override getContext(): any {
@@ -298,10 +311,10 @@ async function settle() {
     await flushMicrotasks(1000);
 }
 
-async function play(driver: string = "swipe") {
+async function play(driver: string = "swipe", game: new () => Village = Village) {
     controls = driver;
     orchestrator = new TestOrchestrator();
-    running = orchestrator.start(Village).then(() => undefined, error => error);
+    running = orchestrator.start(game).then(() => undefined, error => error);
     await settle();
 }
 
@@ -501,6 +514,14 @@ describe("the menu", () => {
         }
 
         expect(entries).toEqual(["Journal", "Wait for the next bell", "Change form", "Settings", "Help", "Leave"]);
+    });
+
+    test("a game without a journal has no entry for one", async () => {
+        await play("swipe", Stroll);
+        await openMenu();
+        await phone.hearOut();
+
+        expect(phone.saying).toBe("Wait for the next bell");
     });
 
     test("an entry can do something once it has closed", async () => {
@@ -834,6 +855,19 @@ describe("a story that has to wait for its sounds", () => {
         await settle();
         expect(village.events).toContainEqual({type: "phase_started", phase: "morning", index: 0, day: 1});
         expectPlayGoesOn();
+    });
+
+    test("a game without a story says in its own words what it waits for", async () => {
+        onTheirWay.set("core/water.ogg", new ControllablePromise<void>());
+        await play("swipe", Stroll);
+        await pass(1000);
+        expect(phone.saying).toBe("The birds are on their way.");
+    });
+
+    test("and what it could not load", async () => {
+        troubles.set("core/water.ogg", "offline");
+        await play("swipe", Stroll);
+        expect(phone.saying).toBe("The birds cannot come. Do you want to try again?");
     });
 
     test("a wait that goes on after a menu or for the first sounds is told of too", async () => {

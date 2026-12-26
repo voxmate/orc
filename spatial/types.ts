@@ -124,8 +124,8 @@ export interface IDaySpec {
 
 export interface ISoundSpec {
     footsteps: { [floor: string]: string }; // loops
-    doorOpen: string;
-    doorClose: string;
+    doorOpen?: string;
+    doorClose?: string;
     bump: string;
     bell: string;        // rings when a phase begins
     bellLandmark?: string; // from this place, or all around the player if there is none
