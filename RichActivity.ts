@@ -173,10 +173,12 @@ class FormActivity extends RollActivity {
 
     private responses: Record<string, any> = {};
     private readonly initialResponses: Record<string, any>;
-    private currentField: string | null = null;
+    private currentField: string | null;
 
     constructor(private readonly form: IForm) {
         super();
+
+        this.currentField = Object.keys(form.fields)[0] ?? null;
 
         for (let field in form.fields) {
             const spec = this.getFieldSpec(field);
@@ -491,7 +493,7 @@ class FormActivity extends RollActivity {
     }
 
     protected override async run() {
-        await this.sayDynamicInfo(this.form.prompt);
+        await this.sayUntilTyping(this.form.prompt);
 
         while (this.isActive) {
             if (await this.fillResponses())
@@ -518,7 +520,9 @@ export abstract class RichActivity<T = any> extends RollActivity<T> {
     }
 
     async fillForm<TForm extends IForm>(form: TForm): Promise<FormResponse<TForm>> {
-        return await this.exec(new FormActivity(form));
+        const activity = new FormActivity(form);
+        this.handKeysTo(activity);
+        return await this.exec(activity);
     }
 
     async scanQRCode(): Promise<QRCode> {

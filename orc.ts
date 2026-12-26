@@ -1603,6 +1603,17 @@ export abstract class Activity<T = any> {
         return await this.say(text, {actor: Actor.DynamicInformational, ...(options as any)});
     }
 
+    protected async sayUntilTyping(text: Sayable): Promise<void> {
+        const ui = this._inputs.takeQueuedLetter() ?? await this.sayDynamicInfo(text) ?? this._inputs.takeQueuedLetter();
+        if (ui?.kind === "keyPress" && ui.keyKind === KeyKind.Regular)
+            this.rejectUI(ui);
+    }
+
+    protected handKeysTo(activity: Activity) {
+        for (const key of this._inputs.takeKeysAfter(this.orchestrator.lastUsedInput))
+            activity.input(key);
+    }
+
     // TODO: Remove Say Skipping, prefer SayGroups, or {forwardInterrupt: true} option
     async saySkipping<T extends Sayable>(text: T, options?: ExtendedSpeechOptionsFor<T>): Promise<UserInput | null> {
 
