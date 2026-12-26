@@ -21,8 +21,9 @@ export abstract class ScreenActivity<T = void> extends RollActivity<T> {
     protected override async run(): Promise<T | null | undefined | void> {
         this.view.show();
         const {title, sensitive} = this.screen();
-        if (title)
-            this.setInterrupt(await this.sayDynamicInfo(title, {sensitive}));
+        const interruption = title ? await this.sayDynamicInfo(title, {sensitive}) : null;
+        if (interruption)
+            await this.answer(interruption);
 
         while (this.isActive)
             await this.answer(await this.get());
