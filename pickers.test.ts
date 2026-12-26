@@ -94,7 +94,7 @@ beforeEach(() => {
     hoisted.sounds.length = 0;
 });
 
-Object.defineProperty(PickVisitActivity.prototype, "orchestrator", {value: {everythingHandedBack: async () => undefined}});
+Object.defineProperty(PickOneActivity.prototype, "orchestrator", {value: {everythingHandedBack: async () => undefined}});
 
 describe("picker rejection forwarding", () => {
 
