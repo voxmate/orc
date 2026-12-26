@@ -121,6 +121,19 @@ if (await this.mayLeave(text !== savedText))
     return;
 ```
 
+## Asking an AI
+
+```ts
+import {chatTokens} from "@voxmate/orc/agent";
+
+await this.sayInfo("Let me think.");
+await this.say(chatTokens([{role: "user", content: `Explain ${word} in two sentences.`}], {mode: "fast", maxTokens: 200}));
+```
+
+`say` speaks the answer sentence by sentence, and a swipe stops it. The voxlet needs the permission `ai`, and `"requiredEngineVersion": 4`.
+
+Without credits, a connection or an answer, `chatTokens` throws. If nobody catches that, the activity ends, and the user hears why. To go on without the AI, ask `isAiRefused(e)` from `@voxmate/orc/orc`, or `driverErrorCode(e)` for the word, such as `"credits"` or `"offline"`. The README of `@voxmate/voxmate` lists the words, the limits and what a question costs.
+
 ## Opening another voxlet
 
 `await this.goto(ident, payload)` returns what the other voxlet hands back. When it can't be opened, `goto` tells the user why and returns `undefined`: "This voxlet is no longer shared." if its maker has withdrawn it, or "Please update Voxmate to open this app."

@@ -1,19 +1,17 @@
-import {DriverErrorCode, IDriverChatMessage, voxmate} from "@voxmate/voxmate";
+import {DriverErrorCode, IChatOptions, IDriverChatMessage, voxmate} from "@voxmate/voxmate";
 
 import type {TokenStream} from "./orc";
 
-export type {IDriverChatMessage, DriverErrorCode};
+export type {IChatOptions, IDriverChatMessage, DriverErrorCode};
 
-export type ChatOptions = Record<string, unknown>;
+const DRIVER_ERROR_CODES: Record<DriverErrorCode, true> = {
+    "credits": true, "limit": true, "busy": true, "offline": true, "signed-out": true, "too-long": true, "unavailable": true,
+    "invalid": true, "no_provider": true, "driver_failed": true, "cancelled": true,
+};
 
-// The feature-detectable code carried by driver-stream errors, or null for anything else.
-// `if (driverErrorCode(e) === "no_provider")` is the supported way to detect "no llm driver
-// enabled" and fall back, per the drivers design.
 export function driverErrorCode(e: unknown): DriverErrorCode | null {
     const code = (e as {code?: unknown} | null)?.code;
-    if (code === "no_provider" || code === "driver_failed" || code === "cancelled")
-        return code;
-    return null;
+    return typeof code === "string" && Object.prototype.hasOwnProperty.call(DRIVER_ERROR_CODES, code) ? code as DriverErrorCode : null;
 }
 
 // voxmate.agent.chat() as a TokenStream, ready to feed the streaming say:
@@ -24,7 +22,7 @@ export function driverErrorCode(e: unknown): DriverErrorCode | null {
 // composes end-to-end: a barge-in unwinds the streaming say, say calls the iterator's
 // return(), and that aborts the driver call cross-VM — the engine closes the driver's
 // per-call scope, unwinding its in-flight work.
-export function chatTokens(messages: IDriverChatMessage[], options?: ChatOptions): TokenStream {
+export function chatTokens(messages: IDriverChatMessage[], options?: IChatOptions): TokenStream {
 
     let inner: AsyncIterator<string> | null = null;
 

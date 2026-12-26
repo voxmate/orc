@@ -5,6 +5,7 @@ import {
     EN,
     Gesture,
     HapticSignal,
+    IAiRefusal,
     IAudioResult,
     IGeoLocation,
     IHttpResult,
@@ -96,6 +97,10 @@ export function isPermissionDenied(e: any): e is PermissionDenial {
         (typeof e.permission === "string" && typeof e.message === "string" && e.message.startsWith("permission denied: "));
 }
 
+export function isAiRefused(e: any): e is IAiRefusal {
+    return !!e && typeof e === "object" && e.name === "AiRefusedError" && typeof e.message === "string";
+}
+
 // The consent vocabulary: the same action phrases system:boot asks the grant question with, so
 // the refusal names the action in the words the user answered.
 const DENIED_ACTIONS: IDict<string> = {
@@ -108,7 +113,7 @@ const DENIED_ACTIONS: IDict<string> = {
     "clipboard": "use the clipboard",
     "apps": "open other apps",
     "storage": "use the files on your device",
-    "ai": "use the assistant",
+    "ai": "ask an AI",
     "voice-actor": "speak in character voices",
     "calls": "make phone calls",
     "contacts": "read your contacts",
@@ -708,12 +713,13 @@ export class Orchestrator {
                     }
                 }, true);
 
-            } else if (isPermissionDenied(e)) {
+            } else if (isPermissionDenied(e) || isAiRefused(e)) {
 
                 // The class backstop behind the gated call sites: a denial that nobody caught
                 // ends the activity with a spoken sentence instead of killing the VM.
-                voxmate.system.telemetry.error(`Denied grant ${e.permission}`);
-                const sentence = permissionDeniedSentence(e);
+                if (isPermissionDenied(e))
+                    voxmate.system.telemetry.error(`Denied grant ${e.permission}`);
+                const sentence = isAiRefused(e) ? e.message : permissionDeniedSentence(e);
                 await this.exec(new class extends Activity {
                     protected async run() {
                         this.sound(Sound.Bad);

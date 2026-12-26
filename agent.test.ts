@@ -55,6 +55,12 @@ describe("chatTokens", () => {
         expect(chat).toHaveBeenCalledTimes(1);
     });
 
+    test("hands on the mode and the length that the voxlet wants", async () => {
+        const messages = [{role: "user" as const, content: "hi"}];
+        await chatTokens(messages, {mode: "fast", maxTokens: 200}).next();
+        expect(chat).toHaveBeenCalledWith(messages, {mode: "fast", maxTokens: 200});
+    });
+
     test("is lazy: never dispatches if never pulled", () => {
         chatTokens([{role: "user", content: "hi"}]);
         expect(chat).not.toHaveBeenCalled();
@@ -78,7 +84,7 @@ describe("chatTokens", () => {
 describe("driverErrorCode", () => {
 
     test("detects the typed codes", () => {
-        for (const code of ["no_provider", "driver_failed", "cancelled"] as const) {
+        for (const code of ["credits", "limit", "busy", "offline", "signed-out", "too-long", "unavailable", "invalid", "no_provider", "driver_failed", "cancelled"] as const) {
             const err = Object.assign(new Error(code), {code});
             expect(driverErrorCode(err)).toBe(code);
         }
@@ -87,6 +93,7 @@ describe("driverErrorCode", () => {
     test("returns null for everything else", () => {
         expect(driverErrorCode(new Error("boom"))).toBeNull();
         expect(driverErrorCode(Object.assign(new Error("x"), {code: "other"}))).toBeNull();
+        expect(driverErrorCode(Object.assign(new Error("x"), {code: "toString"}))).toBeNull();
         expect(driverErrorCode(null)).toBeNull();
         expect(driverErrorCode("cancelled")).toBeNull();
     });
