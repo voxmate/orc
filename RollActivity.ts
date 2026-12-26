@@ -73,6 +73,7 @@ export interface IStringEditFieldConfig {
     allowEmojiInput?: boolean;
     maxLength?: number | null;
     initialText?: string | null;
+    keepsLineBreaks?: boolean;
 }
 
 
