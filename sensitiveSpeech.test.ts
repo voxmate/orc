@@ -96,6 +96,13 @@ describe("Sensitive speech", () => {
         expect(shown).toEqual(spoken.map(([text]) => text));
     });
 
+    it("marks the title of a link that is opened, and shows it", async () => {
+        await new ScanActivity().openURL("https://bank.example", "My Bank");
+        await new ScanActivity().openURL("https://bank.example");
+        expect(spoken).toEqual([["Copy link to My Bank", true], ["Visit My Bank", true], ["Copy link", false], ["Visit link", false]]);
+        expect(shown).toEqual(["Copy link to My Bank", "Visit My Bank", undefined, undefined]);
+    });
+
     it("reads a secret aloud in private, and says it if there is none", async () => {
         const said: any[] = [];
         vi.spyOn(Activity.prototype as any, "say").mockImplementation(async (text: unknown, options: any) => {

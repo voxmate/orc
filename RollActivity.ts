@@ -401,11 +401,16 @@ export abstract class RollActivity<T = any> extends Activity<T> {
 
         const settings = this.voxmateSettings;
 
+        const sayWithTitle = async (action: string, otherwise: string) => {
+            const line = `${action} ${title}`;
+            if (title)
+                await this.sayDynamicContent(line, {sensitive: true, showText: line});
+            else await this.sayDynamicContent(otherwise);
+        };
+
         const options = this.roll();
         options.add(async () => {
-            if (title)
-                await this.sayDynamicContent(`Copy link to ${title}`);
-            else await this.sayDynamicContent("Copy link");
+            await sayWithTitle("Copy link to", "Copy link");
         }, async () => {
             const copied = await this.attemptGatedAction(async () => {
                 voxmate.system.copyToClipboard(ClipboardDataKind.Text, url);
@@ -416,9 +421,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
         });
 
         options.add(async () => {
-            if (title)
-                await this.sayDynamicContent(`Visit ${title}`);
-            else await this.sayDynamicContent("Visit link");
+            await sayWithTitle("Visit", "Visit link");
         }, async () => {
             const ok = settings?.enableTalkBackCompatibilityMode || await this.confirm("Are you sure you want to open the URL in your system browser?");
             if (ok) {
@@ -574,6 +577,8 @@ export abstract class RollActivity<T = any> extends Activity<T> {
     protected async sayWhyItDidNotOpen(name: string, reason: any) {
         if (reason == "INVALID_VERSION")
             await this.say(UPDATE_VOXMATE_FIRST);
+        else if (reason == "NO_LONGER_SHARED")
+            await this.say("This voxlet is no longer shared.");
         else if (reason == "NO_INTERNET")
             await this.say(`Unable to start ${name}. Check your Internet connection.`);
         else if (isPermissionDenied(reason))
