@@ -451,9 +451,11 @@ export class Orchestrator {
         this._arrival = new ControllablePromise<void>();
     }
 
-    async everythingHandedBack() {
-        if (this._returnsAs.size)
-            await this.everythingBefore({sequence: Math.max(...this._returnsAs)});
+    async everythingHandedBack(): Promise<boolean> {
+        if (!this._returnsAs.size)
+            return false;
+        await this.everythingBefore({sequence: Math.max(...this._returnsAs)});
+        return true;
     }
 
     async everythingBefore(interruption: Pick<UserInput, "sequence">) {
@@ -1660,10 +1662,17 @@ export abstract class Activity<T = any> {
     }
 
     protected takeWaitingMove(): UserInput | null {
-        const move = this._inputs.takeQueuedMove();
-        if (move)
-            this.orchestrator.markUsed(move);
-        return this.routeInterrupt(move);
+        return this.useWaiting(this._inputs.takeQueuedMove());
+    }
+
+    protected takeWaitingInput(): UserInput | null {
+        return this.useWaiting(this._inputs.takeQueued());
+    }
+
+    private useWaiting(ui: UserInput | null): UserInput | null {
+        if (ui)
+            this.orchestrator.markUsed(ui);
+        return this.routeInterrupt(ui);
     }
 
     input(ui: UserInput): boolean {

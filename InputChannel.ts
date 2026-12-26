@@ -184,7 +184,7 @@ export class InputChannel {
         return () => removeArrayElement(this.observers, handler);
     }
 
-    private takeQueued(): UserInput | null {
+    takeQueued(): UserInput | null {
         this.dropOutdated();
         return this.queued.shift() ?? null;
     }

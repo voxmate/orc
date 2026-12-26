@@ -1,0 +1,146 @@
+import {afterEach, beforeEach, expect, test, vi} from "vitest";
+
+const hoisted = vi.hoisted(() => {
+    const none = () => undefined;
+    const engine = {
+        lastSequence: 0,
+        returning: [] as any[],
+        subscriber: none as (ui: any) => void,
+        playing: null as any,
+        spoken: [] as string[],
+        lengthOfALine: 0,
+        swipe: (gesture: number) => ({
+            kind: "gesture", gesture, source: 0, isInterrupt: false, sequence: ++engine.lastSequence, origin: Date.now()
+        }),
+        deliver: (ui: any) => {
+            const playing = engine.playing;
+            engine.playing = null;
+            playing?.resolve({interrupted: true, interruptionInput: {...ui, isInterrupt: true}});
+            engine.subscriber({...ui, isInterrupt: !!playing});
+        }
+    };
+    (globalThis as Record<string, unknown>)["localStorage"] = {getItem: () => null, setItem: none};
+    (globalThis as Record<string, unknown>)["voxmate"] = {
+        environment: {info: () => ({device: {platform: "simulator"}, features: ["beta-update-6"]})},
+        system: {telemetry: {error: none}},
+        settings: {getVoxmateSettings: async () => ({enableHapticFeedbackOnMenuOptions: false})},
+        events: {subscribe: () => none},
+        input: {
+            subscribe: (handler: (ui: any) => void) => {
+                engine.subscriber = handler;
+                return none;
+            },
+            rejectGesture: (gesture: number) => {
+                const returning = engine.swipe(gesture);
+                setTimeout(() => engine.deliver(returning), 20);
+                return returning.sequence;
+            },
+            setVoiceInputMode: none,
+            setGestureScopingIntent: none,
+            setCommandScopingIntent: none,
+            setRecordingScopingIntent: none
+        },
+        audio: {
+            sound: none, haptic: none, say: (text: any) => {
+                engine.spoken.push(typeof text === "string" ? text : text.text);
+                let finish: any;
+                const promise: any = new Promise(resolve => finish = resolve);
+                const playing = {resolve: finish};
+                engine.playing = playing;
+                setTimeout(() => {
+                    if (engine.playing !== playing) return;
+                    engine.playing = null;
+                    finish({interrupted: false});
+                }, engine.lengthOfALine);
+                promise.cancel = none;
+                return promise;
+            }
+        },
+        task: {hold: () => none, delay: (ms: number) => Object.assign(new Promise(resolve => setTimeout(resolve, ms)), {cancel: none})}
+    };
+    return engine;
+});
+
+import {Gesture} from "@voxmate/voxmate";
+import {Orchestrator} from "./orc";
+import {RollActivity} from "./RollActivity";
+
+class TopActivityOrchestrator extends Orchestrator {
+    private turn: any;
+
+    override getContext(): any {
+        return {activity: this.getTopActivity(), turn: this.turn};
+    }
+
+    override async wrap(context: any, fn: () => any): Promise<any> {
+        const previous = this.turn;
+        this.turn = context.turn;
+        try {
+            return await fn();
+        } finally {
+            this.turn = previous;
+        }
+    }
+}
+
+class Cards extends RollActivity<void> {
+    protected override async run(): Promise<void> {
+        await this.sayInfo("Your turn", {forwardInterrupt: true});
+        const menu = this.roll();
+        menu.add("First").reveals("aB3");
+        for (const name of ["Second", "Third", "Fourth", "Fifth"]) menu.add(name);
+        await menu.run();
+    }
+}
+
+async function open() {
+    void new TopActivityOrchestrator().start(Cards).catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(500);
+}
+
+async function swipe(gesture: Gesture) {
+    hoisted.spoken.length = 0;
+    hoisted.deliver(hoisted.swipe(gesture));
+    await vi.advanceTimersByTimeAsync(300);
+    return hoisted.spoken;
+}
+
+beforeEach(() => {
+    vi.useFakeTimers();
+    hoisted.spoken.length = 0;
+    hoisted.lengthOfALine = 2_000;
+});
+
+afterEach(async () => {
+    while (Orchestrator.global) {
+        Orchestrator.global.getTopActivity()?.end();
+        await vi.advanceTimersByTimeAsync(100);
+    }
+    vi.useRealTimers();
+});
+
+test.each([
+    ["down", Gesture.Down, "Second"],
+    ["up", Gesture.Up, "Fifth"],
+    ["two down", Gesture.DoubleDown, "Third"],
+    ["right", Gesture.Right, "aB3"],
+    ["double tap", Gesture.DoubleTap, "aB3"]
+])("a swipe during a reading counts at once, and the name isn't repeated: %s", async (_, gesture, next) => {
+    await open();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await swipe(Gesture.Right)).toEqual(["aB3"]);
+    expect(await swipe(gesture)).toEqual([next]);
+});
+
+test("a swipe right over the line before a menu never chooses a row that wasn't read out", async () => {
+    hoisted.lengthOfALine = 800;
+    await open();
+    expect(await swipe(Gesture.Right)).toEqual(["First"]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(hoisted.spoken).not.toContain("aB3");
+});
+
+test("a swipe down over the line before a menu starts it one row on", async () => {
+    await open();
+    expect(await swipe(Gesture.Down)).toEqual(["Second"]);
+});

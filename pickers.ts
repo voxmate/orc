@@ -155,6 +155,8 @@ function locateItem<T>(items: T[], item: T, fallback: number): number {
 
 export class PickOneActivity<T> extends Activity<T> {
 
+    private named: unknown = undefined;
+
     constructor(protected readonly config: IPickerConfig<T>,
                 protected readonly items: T[]) {
         super({isSubordinate: true});
@@ -336,8 +338,13 @@ export class PickOneActivity<T> extends Activity<T> {
             if (picked)
                 await picked(items[idx], null); //SIC, should forward ActivityDeclarae without destructure
 
-            await this.orchestrator.everythingHandedBack();
-            let ui = this.takeWaitingMove() ?? await this.makePrompt(getItem(idx), idx, config);
+            const isHandedBack = await this.orchestrator.everythingHandedBack();
+            let ui = isHandedBack ? this.takeWaitingInput() : this.takeWaitingMove();
+
+            if (!ui || this.named !== items[idx] && classifyPickerInput(ui, stance).kind === "select") {
+                this.named = items[idx];
+                ui = await this.makePrompt(getItem(idx), idx, config);
+            }
 
             if (autoSkip && !isGesture(ui) && !await autoskipForward())
                 return undefined;
