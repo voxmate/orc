@@ -57,6 +57,7 @@ export class FakeWorld {
     readonly clips = new Map<number, { asset: string, durationMs: number }>();
 
     ducking = 1;
+    renderer: "full" | "simple" = "full";
     durationOf: (asset: string) => number = () => 1000;
     // Set to make loadClip reject, for example with "offline".
     failureOf: (asset: string) => string | null = () => null;
@@ -357,6 +358,10 @@ export class FakeWorld {
         this.ducking = gain;
     }
 
+    setRenderer(renderer: "full" | "simple") {
+        this.renderer = renderer;
+    }
+
     watch(handler: (event: WorldEvent) => void): DeregisterFunction {
         this.handlers.push(handler);
         return () => {
@@ -491,7 +496,7 @@ const ENGINE_CALLS = new Set([
     "getSceneTime", "addWall", "setWallEnabled", "removeWall", "setRoomZone", "setArea", "clearScene", "attachListener",
     "createObject", "setObject", "moveObject", "walkObject", "stopObject", "pauseObject", "resumeObject", "removeObject",
     "getObjects", "loadClip", "unloadClip", "createSource", "playSource", "pauseSource", "stopSource", "setSourcePosition",
-    "setSourceVolume", "getSourceTime", "disposeSource", "querySource", "setSceneDucking", "watch"
+    "setSourceVolume", "getSourceTime", "disposeSource", "querySource", "setSceneDucking", "setRenderer", "watch"
 ]);
 
 function lengthOf(path: IWorldPoint[]): number {
