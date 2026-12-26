@@ -149,7 +149,7 @@ class Tip extends ScreenActivity<number> {
 - What a handler returns is spoken, and typing goes on meanwhile. After a button its name is read again, with its new state.
 - `chosen` and `disabled` are said after the name and shown without relying on colour. `name` is what to say when it differs from what to show.
 - `framed` draws a frame around a text, or leaves it away from a button or key.
-- `onOpened()` runs once the title has been said.
+- `onOpened()` runs one time, after the title.
 - `row(parts, 2)` is twice as tall as the others, and `{wide: 2}` twice as wide.
 - `picture("~cat.png", "A cat asleep")` always needs its description.
 - `quiet: true` keeps the phone from saying a part's name, for example because `enter` plays a sound of its own when a finger comes in. `feel` chooses the vibration, or `"none"`.

@@ -369,10 +369,16 @@ test("a swipe left and Escape leave", async () => {
     }
 });
 
-test("after an interruption the user hears where they are", async () => {
-    await open(new Pad());
+test("after an interruption the user hears where they are, and nothing opens twice", async () => {
+    let openings = 0;
+    await open(new class extends Pad {
+        protected override async onOpened() {
+            ++openings;
+        }
+    });
     const poke = () => phone.gesture(Gesture.Poke);
     expect(await after(poke)).toEqual(["Number pad"]);
+    expect(openings).toBe(1);
     await after(() => phone.explore("7"));
     expect(await after(poke)).toEqual(["7"]);
 });

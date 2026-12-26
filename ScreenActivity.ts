@@ -23,17 +23,15 @@ export abstract class ScreenActivity<T = void> extends RollActivity<T> {
 
     protected override async run(): Promise<T | null | undefined | void> {
         this.view.show();
-        await this.sayTitle();
+        this.setInterrupt(await this.sayTitle());
+        await this.onOpened();
         while (this.isActive)
             await this.answer(await this.get());
     }
 
-    private async sayTitle(): Promise<void> {
+    private async sayTitle(): Promise<UserInput | null> {
         const {title, sensitive} = this.screen();
-        const interruption = title ? await this.sayDynamicInfo(title, {sensitive}) : null;
-        await this.onOpened();
-        if (interruption)
-            await this.answer(interruption);
+        return title ? this.sayDynamicInfo(title, {sensitive}) : null;
     }
 
     private async answer(ui: UserInput) {
@@ -52,7 +50,7 @@ export abstract class ScreenActivity<T = void> extends RollActivity<T> {
             case Gesture.DoubleTap:
                 return this.view.pressCurrent();
             case Gesture.Poke:
-                return this.view.current ? this.view.readCurrent() : this.sayTitle();
+                return this.view.current ? this.view.readCurrent() : this.setInterrupt(await this.sayTitle());
             default:
                 return this.onOtherInput(ui);
         }
