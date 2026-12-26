@@ -451,7 +451,12 @@ export class Orchestrator {
         this._arrival = new ControllablePromise<void>();
     }
 
-    async everythingBefore(interruption: UserInput) {
+    async everythingHandedBack() {
+        if (this._returnsAs.size)
+            await this.everythingBefore({sequence: Math.max(...this._returnsAs)});
+    }
+
+    async everythingBefore(interruption: Pick<UserInput, "sequence">) {
         const giveUp = new ControllablePromise<void>();
         const timer = setTimeout(() => giveUp.resolve(), LONGEST_WAIT_FOR_ARRIVAL_MS);
         while (this._latestArrival < interruption.sequence && !giveUp.resolved)

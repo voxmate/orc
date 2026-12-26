@@ -21,6 +21,7 @@ class ScanActivity extends RichActivity<void> {
 }
 
 let spoken: Array<[text: unknown, sensitive: boolean]>;
+let shown: unknown[];
 
 /** Menus are read from top to bottom, and entered at these lines. */
 let opened: string[];
@@ -37,10 +38,12 @@ async function readAloud(menu: any): Promise<undefined> {
 
 beforeEach(() => {
     spoken = [];
+    shown = [];
     opened = [];
     const activity = Activity.prototype as any;
     vi.spyOn(activity, "say").mockImplementation(async (text: unknown, options: any) => {
         spoken.push([text, options?.sensitive === true]);
+        shown.push(options?.showText);
         return null;
     });
     vi.spyOn(activity, "asSayGroup").mockImplementation(async (group: any) => (await group(), null));
@@ -82,6 +85,37 @@ describe("Sensitive speech", () => {
         expect(spoken.every(([, sensitive]) => sensitive)).toBe(true);
     });
 
+    it("shows the user's own private lines if the voxlet says so, line by line", async () => {
+        const ownText = (line: string) => ({sensitive: true, showText: line});
+        const dex = new ScanActivity().roll();
+        dex.add("Call Katja").sensitive({showText: "Call Katja"});
+        await dex.run();
+        opened = ["Call 5550123."];
+        await new ScanActivity().readLong("Dear Katja.|Call 5550123.", {title: "From Mark", speech: ownText});
+        expect(spoken.every(([, sensitive]) => sensitive)).toBe(true);
+        expect(shown).toEqual(spoken.map(([text]) => text));
+    });
+
+    it("reads a secret aloud in private, and says it if there is none", async () => {
+        const said: any[] = [];
+        vi.spyOn(Activity.prototype as any, "say").mockImplementation(async (text: unknown, options: any) => {
+            said.push([text, options?.sensitive ?? false, options?.spell ?? false]);
+            return null;
+        });
+        const activity = new ScanActivity();
+        await activity.sayAloud("aB3");
+        await activity.sayAloud(async () => "Call Katja", {spell: false});
+        for (const nothing of ["", "  ", async () => null]) await activity.sayAloud(nothing);
+        await activity.sayAloud(async () => {
+            throw new Error("offline");
+        });
+        expect(said).toEqual([
+            ["aB3", true, true], ["Call Katja", true, false],
+            ["There is nothing in it.", false, false], ["There is nothing in it.", false, false], ["There is nothing in it.", false, false],
+            ["I can't get it right now. Try again later.", false, false],
+        ]);
+    });
+
     it("marks what the user typed into a form", async () => {
         const form = new ScanActivity().fillForm({
             prompt: "New Contact Form",
@@ -91,5 +125,6 @@ describe("Sensitive speech", () => {
         await form;
         expect(spoken).toContainEqual(["Katja", true]);
         expect(spoken.filter(([, sensitive]) => sensitive)).toHaveLength(1);
+        expect(shown).toContain("Katja");
     });
 });

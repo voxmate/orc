@@ -24,6 +24,9 @@ type StubActivity = {
     say(text: any, options?: { actor?: Actor }): Promise<null>;
     sound(sound: Sound): void;
     asSayGroup(fn: () => Promise<void>): Promise<null>;
+    sayDynamicInfo(text: any): Promise<null>;
+    delay(ms: number): Promise<void>;
+    sayAloud(secret: any, options: any): Promise<void>;
 };
 
 function stubActivity(): StubActivity {
@@ -40,6 +43,15 @@ function stubActivity(): StubActivity {
         async asSayGroup(fn: () => Promise<void>) {
             await fn();
             return null;
+        },
+        async sayDynamicInfo(text: any) {
+            transcript.push({kind: "say", text: text, actor: Actor.DynamicInformational});
+            return null;
+        },
+        async delay() {
+        },
+        async sayAloud(secret: any, options: any) {
+            transcript.push({kind: "say", text: ["aloud", typeof secret === "function" ? await secret() : secret, options], actor: undefined});
         }
     };
 }
@@ -282,6 +294,24 @@ describe("Rolodex built picker", () => {
         await config.sayGroup!(items[0], 0);
         expect(activity.transcript).toContainEqual({kind: "sound", sound: Sound.ExpandHint});
         expect(items[0].expand).toBeTypeOf("function");
+    });
+
+    test("a secret is named with its sound and a hint, and read when it is entered", async () => {
+        const activity = stubActivity();
+        const dex = new Rolodex(activity as any);
+        dex.add("Your password").reveals("aB3");
+        dex.add("Your note").reveals(async () => "Call Katja", {spell: false});
+        const {items, config} = build(dex);
+        await config.sayGroup!(items[0], 0);
+        expect(activity.transcript).toEqual([
+            {kind: "say", text: "Your password", actor: Actor.DynamicContent},
+            {kind: "sound", sound: Sound.SecretHint},
+            {kind: "say", text: "Swipe right to read out loud.", actor: Actor.DynamicInformational},
+        ]);
+        activity.transcript.length = 0;
+        for (const item of items) await (item.run() as any).run();
+        expect(activity.transcript.map(({text}: any) => text)).toEqual([["aloud", "aB3", {}], ["aloud", "Call Katja", {spell: false}]]);
+        expect(items.map(item => item.expand)).toEqual([undefined, undefined]);
     });
 
     test("sayGroup skips the utterance when a name function yields nothing", async () => {

@@ -196,14 +196,16 @@ class FormActivity extends RollActivity {
                     this.orchestrator.leaveUnused(typed);
                 this.responses[field] = await this.editDialPadField(current, {
                     initial: spec.initialText ?? undefined,
-                    maxInputLength: spec.maxLength ?? undefined
+                    maxInputLength: spec.maxLength ?? undefined,
+                    sensitive: spec.sensitive
                 });
             } else {
                 this.responses[field] = await this.editField(current, {
                     typed: typed ?? undefined,
                     initialText: spec.initialText,
                     maxLength: spec.maxLength,
-                    allowEmojiInput: spec.allowEmojiInput
+                    allowEmojiInput: spec.allowEmojiInput,
+                    sensitive: spec.sensitive
                 });
             }
         }
@@ -268,6 +270,12 @@ class FormActivity extends RollActivity {
 
                         if (empty) {
                             await this.sayDynamicContent(spec.name);
+                        } else if (spec.sensitive) {
+                            if (isInvalid(validation))
+                                this.sound(Sound.Bad);
+                            await this.sayDynamicContent(spec.name);
+                            this.sound(Sound.SecretHint);
+                            await this.announceValidationError(field, validation);
                         } else {
 
                             if (isInvalid(validation)) {
@@ -278,7 +286,7 @@ class FormActivity extends RollActivity {
                             if (spec.presenter) {
                                 await spec.presenter(value);
                             } else {
-                                await this.sayDynamicContent(value, {sensitive: true});
+                                await this.sayDynamicContent(value, {sensitive: true, showText: value});
                             }
 
                             await this.announceValidationError(field, validation);
@@ -287,6 +295,8 @@ class FormActivity extends RollActivity {
                         if (empty) {
                             await this.sayDynamicInfo(fieldShortDescriptor);
                             await this.sayDynamicInfo("Swipe right to set");
+                        } else if (spec.sensitive) {
+                            await this.sayDynamicInfo(`Swipe right to read out loud${spec.require == "no" ? ", change or clear" : " or change"}`);
                         } else {
 
                             if (isValid(validation))
@@ -326,7 +336,12 @@ class FormActivity extends RollActivity {
                     if (spec.type == "text") {
                         const value = this.responses[field];
                         let empty = value === null;
-                        if (spec.require == "no" && !empty) {
+                        if (spec.sensitive && !empty) {
+                            const clear = () => {
+                                this.responses[field] = null;
+                            };
+                            await this.openSecretField(value, () => this.editFormField(field), spec.require == "no" ? clear : undefined);
+                        } else if (spec.require == "no" && !empty) {
                             // Allow clearing of value
                             const editFieldDex = this.roll();
                             editFieldDex.add("Edit", async () => {

@@ -25,7 +25,8 @@ import voxmate, {
 } from "@voxmate/voxmate";
 import {ControllablePromise, toArray} from "@voxmate/voxmate/utility/common";
 import {arrayToText} from "@voxmate/voxmate/utility/array";
-import {Entity, PhoneNumberEntity, URLEntity, YoutubeVideoEntity} from "./Entities";
+import {Action, AsyncAction} from "./types";
+import {Entity, PhoneNumberEntity, URLEntity, YoutubeVideoEntity, LineSpeech, speechFor} from "./Entities";
 
 export type PermissionRequest = {
     [perm in VoxmatePermission]?: string
@@ -74,7 +75,10 @@ export interface IStringEditFieldConfig {
     maxLength?: number | null;
     initialText?: string | null;
     keepsLineBreaks?: boolean;
+    sensitive?: boolean;
 }
+
+export type Secret = string | (() => Promise<string | null | undefined>);
 
 
 export type Reminder = {
@@ -94,6 +98,7 @@ export interface IDialPadFieldConfig {
     maxInputLength?: number;
     minError: string;
     prompt: string | null;
+    sensitive?: boolean;
 }
 
 
@@ -113,7 +118,7 @@ function isEmptyObject(obj: any) {
 interface ILongReaderOptions {
     title?: string;
     escapeAfterLastBlock?: boolean;
-    speech?: ISpeechOptions;
+    speech?: LineSpeech;
     extendOptions?: (options: Rolodex, reader: Rolodex) => void;
 }
 
@@ -458,6 +463,36 @@ export abstract class RollActivity<T = any> extends Activity<T> {
         await options.run();
     }
 
+    async sayAloud(secret: Secret, {spell = true}: {spell?: boolean} = {}): Promise<void> {
+        let text: string | null | undefined;
+        try {
+            text = typeof secret === "function" ? await this.freeze(secret()) : secret;
+        } catch (e) {
+            if (this.isFlowControl(e)) throw e;
+            this.sound(Sound.Bad);
+            await this.sayDynamicInfo("I can't get it right now. Try again later.", {forwardInterrupt: true});
+            return;
+        }
+        if (text?.trim())
+            await this.say(text, {actor: Actor.DynamicContent, sensitive: true, spell, forwardInterrupt: true});
+        else await this.sayDynamicInfo("There is nothing in it.", {forwardInterrupt: true});
+    }
+
+    protected async openSecretField(value: string, change: AsyncAction, clear?: Action): Promise<void> {
+        const dex = this.roll();
+        dex.add("Read out loud", () => this.sayAloud(value));
+        dex.add("Change", async () => {
+            await change();
+            return true;
+        });
+        if (clear)
+            dex.add("Clear", async () => {
+                clear();
+                return true;
+            });
+        await dex.run();
+    }
+
     async confirm(prompt: Sayable = DEFAULT_CONFIRM_PROMPT, discourage: boolean = false, asMenu: boolean = false,
                   speech: ISpeechOptions = {}): Promise<boolean> {
         const dex = this.roll();
@@ -599,7 +634,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
         await this.sayDynamicInfo("Voxmate can't play YouTube videos right now.");
     }
 
-    async getTextEntities(text: string, speech: ISpeechOptions = {}): Promise<Entity[]> {
+    async getTextEntities(text: string, speech: LineSpeech = {}): Promise<Entity[]> {
         const entities: Entity[] = [];
         const tt = await this.wrap(voxmate.utility.extractTextEntities(text));
 
@@ -617,7 +652,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
         return entities;
     }
 
-    async extendDexWithTextEntities(dex: Rolodex, text: string, speech: ISpeechOptions = {}) {
+    async extendDexWithTextEntities(dex: Rolodex, text: string, speech: LineSpeech = {}) {
         const entities = await this.getTextEntities(text, speech);
         if (entities.length == 0) {
             this.sound(Sound.EndContent);
@@ -638,7 +673,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
         }
     }
 
-    async presentTextEntities(text: string, speech: ISpeechOptions = {}) {
+    async presentTextEntities(text: string, speech: LineSpeech = {}) {
         const dex = this.roll();
         await this.freeze(this.extendDexWithTextEntities(dex, text, speech));
         await dex.run({paginateItems: true});
@@ -676,7 +711,8 @@ export abstract class RollActivity<T = any> extends Activity<T> {
 
                 if (title && title.length > 0)
                     readerDex.add(async () => {
-                        await this.sayDynamicInfo(title, speech.sensitive ? {sensitive: true} : undefined);
+                        const {sensitive, showText} = speechFor(title, speech);
+                        await this.sayDynamicInfo(title, {sensitive, showText});
                     });
 
                 let sentences: string[] = [];
@@ -687,7 +723,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
 
                 for (let sentence of sentences)
                     readerDex.add(async () => {
-                        await this.sayDynamicContent(sentence, speech);
+                        await this.sayDynamicContent(sentence, speechFor(sentence, speech));
                     }, async () => {
                         const optionsDex = this.roll();
                         await this.freeze(this.extendDexWithTextEntities(optionsDex, sentence, speech));

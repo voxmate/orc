@@ -1,5 +1,5 @@
 import {Activity, IActivityConstructor, ItemName, ThunkActivity} from "./orc";
-import voxmate, {Actor, IPrompt, UserInput, Sound} from "@voxmate/voxmate";
+import voxmate, {Actor, IPrompt, ISpeechOptions, UserInput, Sound} from "@voxmate/voxmate";
 import {
     ActivityThunk,
     IActivityDeclaration,
@@ -10,7 +10,7 @@ import {
     PickVisitActivity
 } from "./pickers";
 
-import {RollActivity} from "./RollActivity";
+import {RollActivity, Secret} from "./RollActivity";
 import {Action, AsyncAction} from "./types";
 
 export type ConditionExpression = (this: Activity) => Promise<boolean>
@@ -117,8 +117,9 @@ export class RolodexEntryBuilder {
 
     private condition: ConditionExpression | null = null;
     private hintSound: Sound | undefined = undefined;
+    private hint: string | undefined = undefined;
     private _sayId: string | undefined = undefined;
-    private _sensitive = false;
+    private _privacy: Pick<ISpeechOptions, "sensitive" | "showText"> = {};
 
     constructor(private readonly rolodex: Rolodex,
                 private readonly ring: Ring,
@@ -151,19 +152,26 @@ export class RolodexEntryBuilder {
         return this;
     }
 
-    /** The name is private, such as a contact's, and must not leave the phone when it is spoken. */
-    sensitive(): this {
-        this._sensitive = true;
+    /** The name is private, as for `say()`. Give it as `showText` too if the screen may show it. */
+    sensitive(shown: {showText?: string} = {}): this {
+        this._privacy = {sensitive: true, ...shown};
         return this;
     }
 
-    expand(activation: AsyncAction): this {
+    expand(activation: AsyncAction): this & {reveals: never} {
         this.declaration.expand = indirect(this.rolodexId, async () => {
             voxmate.audio.sound(Sound.Expand);
             return activation();
         });
         this.hintSound = Sound.ExpandHint;
-        return this;
+        return this as this & {reveals: never};
+    }
+
+    reveals(secret: Secret, options: {spell?: boolean} = {}): this & {expand: never} {
+        this.declaration.run = indirect(this.rolodexId, () => this.rolodex.activity.sayAloud(secret, options));
+        this.hintSound = Sound.SecretHint;
+        this.hint = "Swipe right to read out loud.";
+        return this as this & {expand: never};
     }
 
     onDoubleRight(activation: ActivateOptionAction): this {
@@ -184,6 +192,10 @@ export class RolodexEntryBuilder {
         await this.speakName(activity, actor);
         if (this.hintSound)
             activity.sound(this.hintSound);
+        if (this.hint) {
+            await activity.delay(1000);
+            await activity.sayDynamicInfo(this.hint);
+        }
     }
 
     async isHidden(activity: RollActivity): Promise<boolean> {
@@ -206,7 +218,7 @@ export class RolodexEntryBuilder {
             await activity.say(spoken as any, {
                 actor: actor,
                 ...(this._sayId ? {sayId: this._sayId} : {}),
-                ...(this._sensitive ? {sensitive: true} : {})
+                ...this._privacy
             });
     }
 }

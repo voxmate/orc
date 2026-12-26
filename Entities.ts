@@ -2,8 +2,14 @@ import {formatPhoneNumber, formatUrl} from "@voxmate/voxmate/utility/strings";
 import {ISpeechOptions, IYouTubeVideo} from "@voxmate/voxmate";
 import {RollActivity} from "./RollActivity";
 
+export type LineSpeech = ISpeechOptions | ((line: string) => ISpeechOptions);
+
+export function speechFor(line: string, speech: LineSpeech): ISpeechOptions {
+    return typeof speech === "function" ? speech(line) : speech;
+}
+
 export abstract class Entity {
-    constructor(readonly data: string, protected readonly speech: ISpeechOptions = {}) {
+    constructor(readonly data: string, protected readonly speech: LineSpeech = {}) {
     }
 
     async prepare(context: RollActivity) {
@@ -21,7 +27,8 @@ export class URLEntity extends Entity {
     }
 
     override async presentEntity(context: RollActivity) {
-        await context.sayDynamicContent(formatUrl(this.data), this.speech);
+        const line = formatUrl(this.data);
+        await context.sayDynamicContent(line, speechFor(line, this.speech));
     }
 
 }
@@ -44,7 +51,8 @@ export class YoutubeVideoEntity extends Entity {
 
     override async presentEntity(context: RollActivity) {
         if (this._info) {
-            await context.sayDynamicInfo(`${this._info.title} | YouTube`, {...this.speech, autoDetectLanguage: true});
+            const line = `${this._info.title} | YouTube`;
+            await context.sayDynamicInfo(line, {...speechFor(line, this.speech), autoDetectLanguage: true});
         } else {
             await context.sayDynamicInfo("Play youtube video");
         }
@@ -59,7 +67,8 @@ export class PhoneNumberEntity extends Entity {
     }
 
     async presentEntity(context: RollActivity): Promise<void> {
-        await context.sayDynamicContent(`Use phone number ${formatPhoneNumber(this.data)}`, this.speech);
+        const line = `Use phone number ${formatPhoneNumber(this.data)}`;
+        await context.sayDynamicContent(line, speechFor(line, this.speech));
     }
 
 }

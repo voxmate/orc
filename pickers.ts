@@ -336,6 +336,7 @@ export class PickOneActivity<T> extends Activity<T> {
             if (picked)
                 await picked(items[idx], null); //SIC, should forward ActivityDeclarae without destructure
 
+            await this.orchestrator.everythingHandedBack();
             let ui = this.takeWaitingMove() ?? await this.makePrompt(getItem(idx), idx, config);
 
             if (autoSkip && !isGesture(ui) && !await autoskipForward())
