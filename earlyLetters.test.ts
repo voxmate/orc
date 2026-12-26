@@ -117,7 +117,10 @@ async function open(field: object, preparesFor = 0) {
 }
 
 async function type(text: string) {
-    [...text].map(hoisted.press).forEach(hoisted.deliver);
+    for (const letter of [...text].map(hoisted.press)) {
+        hoisted.deliver(letter);
+        await vi.advanceTimersByTimeAsync(0);
+    }
     await vi.advanceTimersByTimeAsync(200);
 }
 
