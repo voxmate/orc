@@ -90,7 +90,7 @@ export class SpatialAudioDirector {
 
         const staying = [
             ...landmarks.map(({sound}) => sound), ...Object.values(footsteps),
-            doorOpen, doorClose, bump, bell, ...extraSounds
+            ...[doorOpen, doorClose].filter((sound): sound is string => sound !== undefined), bump, bell, ...extraSounds
         ];
         await this.shelf.load("always", staying.map(asset => ({asset})), true);
         if (!this.disposed)
