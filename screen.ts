@@ -1,4 +1,4 @@
-import voxmate, {HapticSignal, IPlaneRegion, PlaneEvent, Sound, UserInput} from "@voxmate/voxmate";
+import voxmate, {HapticSignal, IPlaneRegion, KeyKind, PlaneEvent, Sound, UserInput} from "@voxmate/voxmate";
 import {Activity} from "./orc";
 
 export type Press = () => string | void | Promise<string | void>;
@@ -153,6 +153,7 @@ export class Screen {
     private layerId = "";
     private drawn = "";
     private currentId: string | null = null;
+    private isSensitive = false;
 
     constructor(private readonly activity: Activity, private readonly draw: () => IScreen) {
         activity.onEnd(() => this.hide());
@@ -169,6 +170,7 @@ export class Screen {
     show() {
         const screen = this.draw();
         this.placed = placeParts(screen);
+        this.isSensitive = !!screen.sensitive;
         const plane = {
             viewport: {width: UNITS, height: UNITS},
             swipes: true,
@@ -258,14 +260,16 @@ export class Screen {
         await this.activity.haltIfEnded();
         this.show();
         if (answer)
-            return this.activity.setInterrupt(await this.activity.sayDynamicInfo(answer));
+            return this.activity.setInterrupt(await this.activity.sayDynamicInfo(answer, {
+                sensitive: this.isSensitive || !!part.sensitive
+            }));
         const now = this.at(region.id);
         if (now && (part.kind === "button" || now.region.label !== region.label))
             this.goTo(now);
     }
 
     private pressedBy(ui: UserInput): IPlacedPart | undefined {
-        if (ui.kind === "keyPress")
+        if (ui.kind === "keyPress" && ui.keyKind === KeyKind.Regular)
             return this.placed.find(({part, region}) => !!region.types && part.types === ui.char)
                 ?? this.placed.find(({part}) => !!part.types && part.types.toLowerCase() === ui.char.toLowerCase());
         if (ui.kind === "object" && (ui.object as IPressedPart | undefined)?.screen === this.layerId)

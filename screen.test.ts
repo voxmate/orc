@@ -6,6 +6,7 @@ const phone = vi.hoisted(() => {
         sequence: 0,
         layers: [] as { id: string, plane: any, onEvent: (event: any) => void }[],
         heard: [] as string[],
+        privately: [] as string[],
         sounds: [] as number[],
         deliver: none as (ui: any) => void,
         finishSay: null as null | ((result: any) => void),
@@ -85,8 +86,10 @@ const phone = vi.hoisted(() => {
         audio: {
             sound: (sound: number) => void phone.sounds.push(sound),
             haptic: none,
-            say: (text: any) => {
+            say: (text: any, options: any) => {
                 phone.heard.push(text);
+                if (options?.sensitive)
+                    phone.privately.push(text);
                 if (!phone.saysWait)
                     return Promise.resolve({interrupted: false});
                 return new Promise(resolve => phone.finishSay = resolve);
@@ -285,6 +288,16 @@ test("the screen steps aside for another activity and then reads where the user 
     expect(await after(() => phone.touch("Help"))).toEqual(["Help", "Some help", "Help"]);
     expect(layersDuringNote).toBe(0);
     expect(phone.layers).toHaveLength(1);
+});
+
+test("what a private screen answers stays on the phone too", async () => {
+    await open(new class extends ScreenActivity {
+        protected screen(): IScreen {
+            return {title: "PIN", sensitive: true, rows: [[key("7", () => "7")]]};
+        }
+    });
+    await after(() => phone.touch("7"));
+    expect(phone.privately).toEqual(["PIN", "7"]);
 });
 
 test("a swipe left leaves", async () => {
