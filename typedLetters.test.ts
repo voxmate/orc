@@ -203,6 +203,46 @@ test("what was typed before another voxlet opened never lands in the next field"
     vi.useRealTimers();
 });
 
+test("what was typed after another voxlet had closed is kept, however late that is known", async () => {
+    const [before, after, later] = [..."abc"].map(hoisted.press);
+    const isInFrontAgain = new ControllablePromise<void>();
+    await open(class extends Field {
+        protected override async run(): Promise<void> {
+            await this.race(isInFrontAgain);
+            this.orchestrator.forgetInputFromBefore(after.sequence);
+            await super.run();
+        }
+    });
+    hoisted.deliver(before);
+    hoisted.deliver(after);
+    await settle();
+    isInFrontAgain.resolve();
+    hoisted.deliver(later);
+    await settle();
+
+    expect(typed).toBe("bc");
+});
+
+for (const [closesWith, reported] of [["a swipe", true], ["a letter", false]] as const) {
+    test(`a voxlet that closes with ${closesWith} ${reported ? "tells" : "doesn't tell"} which input was its last`, async () => {
+        const stop = vi.fn();
+        const input = (globalThis as any).voxmate.input;
+        const subscribe = input.subscribe;
+        input.subscribe = (handler: (ui: any) => void) => (subscribe(handler), stop);
+        await open(class extends Activity<void> {
+            protected override async run(): Promise<void> {
+                await this.get();
+            }
+        });
+        input.subscribe = subscribe;
+        const last = {...hoisted.press("a"), ...(reported ? {kind: "gesture", gesture: 99} : {})};
+        hoisted.deliver(last);
+        hoisted.deliver(hoisted.press("b"));
+        await settle();
+        expect(stop.mock.calls).toEqual([[reported ? last.sequence : undefined]]);
+    });
+}
+
 test("somebody who is already typing gets no hint", async () => {
     const said = vi.fn(hoisted.say);
     hoisted.say = said;

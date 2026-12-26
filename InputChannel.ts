@@ -32,7 +32,8 @@ function isTyped(ui: UserInput): boolean {
 }
 
 function withoutSuperseded(inputs: UserInput[]): UserInput[] {
-    return inputs.filter((ui, i) => i === inputs.length - 1 || isTyped(ui) || isTyped(inputs[i + 1]));
+    const lastLetter = inputs.map(isTyped).lastIndexOf(true);
+    return inputs.filter((_, i) => i <= lastLetter || i === inputs.length - 1);
 }
 
 export class InputChannel {
@@ -75,7 +76,7 @@ export class InputChannel {
         if (!ui || this._disposed)
             return;
         const others = this.queued.filter(queued => queued !== ui && this.isFresh(queued));
-        this.queued = withoutSuperseded([...others, ui].sort((one, other) => one.sequence - other.sequence));
+        this.queued = [...others, ui].sort((one, other) => one.sequence - other.sequence);
     }
 
     get holdsLetters(): boolean {
@@ -97,16 +98,21 @@ export class InputChannel {
         return later;
     }
 
+    dropQueuedBefore(sequence: number) {
+        this.queued = this.queued.filter(queued => queued.sequence >= sequence);
+    }
+
     takeEarliest(ui: UserInput): UserInput {
         const waiting = this.queued.find(queued => this.isFresh(queued));
         if (!waiting || waiting.sequence > ui.sequence)
             return ui;
         this.queue(ui);
+        this.dropOutdated();
         return this.queued.shift()!;
     }
 
     takeQueuedMove(): UserInput | null {
-        this.queued = this.queued.filter(queued => this.isFresh(queued));
+        this.dropOutdated();
         const [next] = this.queued;
         if (next?.kind !== "gesture" || (next.gesture !== Gesture.Up && next.gesture !== Gesture.Down))
             return null;
@@ -179,8 +185,12 @@ export class InputChannel {
     }
 
     private takeQueued(): UserInput | null {
-        this.queued = this.queued.filter(queued => this.isFresh(queued));
+        this.dropOutdated();
         return this.queued.shift() ?? null;
+    }
+
+    private dropOutdated() {
+        this.queued = withoutSuperseded(this.queued.filter(queued => this.isFresh(queued)));
     }
 
     private isFresh(ui: UserInput): boolean {

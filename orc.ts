@@ -12,6 +12,7 @@ import {
     ISpeechOptions,
     IVoxmatePromise,
     IVoxmateSettings,
+    KeyKind,
     RecordingId,
     Sound,
     SpeechOptionsFor,
@@ -280,7 +281,7 @@ export class Orchestrator {
 
     private chain: Link | null = null;
 
-    private unsubscribeFromUserInputs: DeregisterFunction | null = null;
+    private unsubscribeFromUserInputs: ((lastUsedInput?: number) => void) | null = null;
     private unsubscribeFromEvents: DeregisterFunction | null = null;
     private fail = new ControllablePromise();
 
@@ -296,7 +297,9 @@ export class Orchestrator {
     private readonly _returnsAs = new Set<number>();
     private _latestArrival = NO_INPUT_YET;
     private _lastUsed = NO_INPUT_YET;
+    private _wasLastUsedALetter = true;
     private _inFrontAgainAt = 0;
+    private _ownInputsFrom = Infinity;
     private _arrival = new ControllablePromise<void>();
 
     private _voxmateSettings: IVoxmateSettings | undefined = undefined;
@@ -461,11 +464,15 @@ export class Orchestrator {
     }
 
     markUsed(ui: UserInput) {
-        this._lastUsed = Math.max(this._lastUsed, ui.sequence);
+        if (ui.sequence < this._lastUsed)
+            return;
+        this._lastUsed = ui.sequence;
+        this._wasLastUsedALetter = ui.kind === "keyPress" && ui.keyKind === KeyKind.Regular;
     }
 
     leaveUnused(ui: UserInput) {
         this._lastUsed = Math.min(this._lastUsed, ui.sequence - 1);
+        this._wasLastUsedALetter = true;
     }
 
     keepPlaceOf(ui: UserInput, returnsAs: number) {
@@ -474,15 +481,16 @@ export class Orchestrator {
         this._returnsAs.add(returnsAs);
     }
 
-    forgetInputFromBefore() {
+    forgetInputFromBefore(ownInputsFrom: number = Infinity) {
         this._inFrontAgainAt = Date.now();
+        this._ownInputsFrom = ownInputsFrom;
         this._returning.length = 0;
         this._returnsAs.clear();
-        this.getTopActivity()?.takeInputsAfter(NO_INPUT_YET);
+        this.getTopActivity()?.dropInputsBefore(ownInputsFrom);
     }
 
     private isFromBefore(ui: UserInput): boolean {
-        return ui.origin < this._inFrontAgainAt && this._inFrontAgainAt <= Date.now();
+        return ui.sequence < this._ownInputsFrom && ui.origin < this._inFrontAgainAt && this._inFrontAgainAt <= Date.now();
     }
 
     private inputsDueAt(ui: UserInput): UserInput[] {
@@ -548,7 +556,7 @@ export class Orchestrator {
         this.suspendNavigation();
 
         if (this.unsubscribeFromUserInputs)
-            this.unsubscribeFromUserInputs();
+            this.unsubscribeFromUserInputs(this._wasLastUsedALetter ? undefined : this._lastUsed);
 
         if (this.unsubscribeFromEvents)
             this.unsubscribeFromEvents();
@@ -1659,6 +1667,10 @@ export abstract class Activity<T = any> {
 
     takeInputsAfter(sequence: number): UserInput[] {
         return this._inputs.takeQueuedAfter(sequence);
+    }
+
+    dropInputsBefore(sequence: number) {
+        this._inputs.dropQueuedBefore(sequence);
     }
 
     takeEarliestInput(ui: UserInput): UserInput {

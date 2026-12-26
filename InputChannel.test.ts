@@ -127,12 +127,29 @@ describe("typed letters", () => {
         expect(drain(ch)).toEqual([later]);
     });
 
-    test("a swipe replaces the swipe before it, but not the letters around it", () => {
+    test("a swipe replaces the swipe before it", () => {
         const ch = new InputChannel();
-        const [first, replaced, latest, last] = [mk(1, "keyPress"), mk(2), mk(3), mk(4, "keyPress")];
-        [first, replaced, latest, last].forEach(ui => ch.input(ui));
+        const [letter, replaced, latest] = [mk(1, "keyPress"), mk(2), mk(3)];
+        [letter, replaced, latest].forEach(ui => ch.input(ui));
 
-        expect(drain(ch)).toEqual([first, latest, last]);
+        expect(drain(ch)).toEqual([letter, latest]);
+    });
+
+    test("every swipe on the way to the place where letters are typed counts", () => {
+        const ch = new InputChannel();
+        const inputs = [mk(1, "keyPress"), mk(2), mk(3), mk(4, "keyPress")];
+        inputs.forEach(ui => ch.input(ui));
+
+        expect(drain(ch)).toEqual(inputs);
+    });
+
+    test("what was meant for the voxlet that has just closed is dropped", () => {
+        const ch = new InputChannel();
+        const inputs = [1, 2, 3].map(seq => mk(seq, "keyPress"));
+        inputs.forEach(ui => ch.input(ui));
+        ch.dropQueuedBefore(3);
+
+        expect(drain(ch)).toEqual([inputs[2]]);
     });
 });
 
