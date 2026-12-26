@@ -64,15 +64,36 @@ export async function main() {
         "lib": ["es2019"],
         "types": ["@voxmate/voxmate/types"],
         "experimentalDecorators": true,
+        "strict": false,
         "noEmit": true
     },
     "include": ["**/*.ts"]
 }
 ```
 
-`npx tsc` checks the types. Voxmate bundles the voxlet itself when it is published. To bundle it on your computer:
+`strict` is off because a few files of the two packages don't pass it.
+
+Voxmate builds only voxlets that have a `README.md` and at least one test. `tests/01_smoke.jaml`:
+
+```yaml
+name: the code is only read when it is asked for
+storage:
+  front: "aB3"
+steps:
+  - await:
+      text: "Front door"
+  - await:
+      text: "Swipe right to read out loud."
+  - gesture: right
+  - await:
+      text: "A, capital B, 3"
+```
+
+To check the types and bundle the voxlet on your computer:
 
 ```
+npm install --save-dev typescript esbuild
+npx tsc
 npx esbuild main.ts --bundle --format=iife --global-name=mainlib --target=es2015 --keep-names --outfile=main.js
 ```
 
