@@ -176,7 +176,7 @@ class FormActivity extends RollActivity {
     private currentField: string | null;
 
     constructor(private readonly form: IForm) {
-        super();
+        super({takesText: true});
 
         this.currentField = Object.keys(form.fields)[0] ?? null;
 

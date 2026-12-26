@@ -10,14 +10,18 @@ const hoisted = vi.hoisted(() => {
         playing: null as any,
         spoken: [] as string[],
         afterLine: {} as Record<string, () => void>,
-        opened: [] as {ident: string, text: string}[],
+        opened: [] as {ident: string, typed: string, lettersAfter: number}[],
         input: (fields: object) => ({...fields, isInterrupt: false, sequence: ++engine.lastSequence, origin: Date.now()}),
         press: (char: string) => {
             const ui = engine.input({kind: "keyPress", char, keyKind: 0, shift: false});
             engine.letters.push({sequence: ui.sequence, char});
             return ui;
         },
+        slipIn: (ui: any) => {
+            if (!engine.opened.length) engine.subscriber(ui);
+        },
         deliver: (ui: any) => {
+            if (engine.opened.length) return;
             const playing = engine.playing;
             engine.playing = null;
             playing?.resolve({interrupted: true, interruptionInput: {...ui, isInterrupt: true}});
@@ -30,8 +34,7 @@ const hoisted = vi.hoisted(() => {
         system: {
             telemetry: {error: none},
             goto: (ident: string, payload: any, _version: number, lettersAfter: number) => {
-                const later = engine.letters.filter(letter => letter.sequence > lettersAfter).map(letter => letter.char);
-                engine.opened.push({ident, text: (payload.config?.typed?.char ?? "") + later.join("")});
+                engine.opened.push({ident, typed: payload.config?.typed?.char ?? "", lettersAfter});
                 return Object.assign(new Promise(none), {cancel: none});
             }
         },
@@ -124,16 +127,43 @@ async function type(text: string) {
     await vi.advanceTimersByTimeAsync(200);
 }
 
-beforeEach(() => {
-    vi.useFakeTimers();
-    Object.assign(hoisted, {letters: [], spoken: [], opened: [], afterLine: {}, playing: null});
-});
-
-afterEach(async () => {
+async function close() {
     while (Orchestrator.global) {
         Orchestrator.global.getTopActivity()?.end();
         await vi.advanceTimersByTimeAsync(100);
     }
+    Object.assign(hoisted, {letters: [], spoken: [], opened: [], afterLine: {}, playing: null});
+}
+
+const received = () => hoisted.opened.map(({ident, typed, lettersAfter}) => {
+    const later = hoisted.letters.filter(letter => letter.sequence > lettersAfter).map(letter => letter.char);
+    return {ident, text: typed + later.join("")};
+});
+
+function randomFrom(seed: number) {
+    let state = seed;
+    return (limit: number) => {
+        state = (state + 0x6d2b79f5) | 0;
+        let mixed = Math.imul(state ^ (state >>> 15), state | 1);
+        mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+        return ((mixed ^ (mixed >>> 14)) >>> 0) % limit;
+    };
+}
+
+async function typeAtAnyMoment(text: string, random: (limit: number) => number) {
+    for (const letter of [...text].map(hoisted.press)) {
+        if (random(4)) hoisted.deliver(letter);
+        else hoisted.slipIn(letter);
+        await vi.advanceTimersByTimeAsync(random(random(3) ? 40 : 4_000));
+    }
+}
+
+beforeEach(() => {
+    vi.useFakeTimers();
+});
+
+afterEach(async () => {
+    await close();
     vi.useRealTimers();
 });
 
@@ -149,7 +179,7 @@ for (const [name, field] of Object.entries(FIELDS)) {
             expect(hoisted.spoken.at(-1)).toBe(line);
 
             await type("4711");
-            expect(hoisted.opened).toEqual([{ident, text: "4711"}]);
+            expect(received()).toEqual([{ident, text: "4711"}]);
             expect(hoisted.spoken).toHaveLength(index + 1);
         });
 
@@ -157,15 +187,27 @@ for (const [name, field] of Object.entries(FIELDS)) {
             hoisted.afterLine[line] = () => hoisted.deliver(hoisted.press("4"));
             await open(field);
             await vi.advanceTimersByTimeAsync(LINES.length * LINE_MS + 500);
-            expect(hoisted.opened).toEqual([{ident, text: "4"}]);
+            expect(received()).toEqual([{ident, text: "4"}]);
         });
 
         test("can type before the form has opened", async () => {
             await open(field, 1_000);
             await type("4711");
             await vi.advanceTimersByTimeAsync(1_000);
-            expect(hoisted.opened).toEqual([{ident, text: "4711"}]);
+            expect(received()).toEqual([{ident, text: "4711"}]);
             expect(hoisted.spoken).toEqual([]);
+        });
+
+        test("can type at any moment, and every letter arrives once and in order", async () => {
+            for (let seed = 1; seed <= 100; ++seed) {
+                const random = randomFrom(seed);
+                await open(field, random(3) ? 0 : 1 + random(1_400));
+                await vi.advanceTimersByTimeAsync(random((LINES.length + 1) * LINE_MS));
+                await typeAtAnyMoment("correct horse", random);
+                await vi.advanceTimersByTimeAsync(LINES.length * LINE_MS);
+                expect({seed, received: received()}).toEqual({seed, received: [{ident, text: "correct horse"}]});
+                await close();
+            }
         });
     });
 }
