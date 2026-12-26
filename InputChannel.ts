@@ -31,9 +31,13 @@ function isTyped(ui: UserInput): boolean {
     return ui.kind === "keyPress";
 }
 
+function isMove(ui: UserInput | undefined): boolean {
+    return ui?.kind === "gesture" && (ui.gesture === Gesture.Up || ui.gesture === Gesture.Down);
+}
+
 function withoutSuperseded(inputs: UserInput[]): UserInput[] {
     const lastLetter = inputs.map(isTyped).lastIndexOf(true);
-    return inputs.filter((_, i) => i <= lastLetter || i === inputs.length - 1);
+    return inputs.filter((ui, i) => i === inputs.length - 1 || isTyped(ui) || isTyped(inputs[i + 1]) || i < lastLetter && isMove(ui));
 }
 
 export class InputChannel {
@@ -113,11 +117,7 @@ export class InputChannel {
 
     takeQueuedMove(): UserInput | null {
         this.dropOutdated();
-        const [next] = this.queued;
-        if (next?.kind !== "gesture" || (next.gesture !== Gesture.Up && next.gesture !== Gesture.Down))
-            return null;
-        this.queued.shift();
-        return next;
+        return isMove(this.queued[0]) ? this.queued.shift()! : null;
     }
 
     carry(ui: UserInput | null) {

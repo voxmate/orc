@@ -1,5 +1,5 @@
 import {beforeEach, describe, expect, test, vi} from "vitest";
-import type {UserInput} from "@voxmate/voxmate";
+import {Gesture, type UserInput} from "@voxmate/voxmate";
 import {HALT_SENTINEL, INPUT_REPLAY_TTL_MS, InputChannel} from "./InputChannel";
 import {flushMicrotasks} from "./testHelpers";
 
@@ -9,6 +9,10 @@ function nextOf(ch: InputChannel): Promise<UserInput> {
 
 function mk(seq: number, kind: UserInput["kind"] = "gesture", origin: number = Date.now()): UserInput {
     return {sequence: seq, isInterrupt: false, kind, origin} as unknown as UserInput;
+}
+
+function swipe(seq: number, gesture: Gesture): UserInput {
+    return {...mk(seq), gesture} as UserInput;
 }
 
 function track<T>(promise: Promise<T>): { value?: T; reason?: unknown; done: boolean } {
@@ -135,13 +139,22 @@ describe("typed letters", () => {
         expect(drain(ch)).toEqual([letter, latest]);
     });
 
-    test("every swipe on the way to the place where letters are typed counts", () => {
+    test("every move on the way to the place where letters are typed counts", () => {
         const ch = new InputChannel();
-        const inputs = [mk(1, "keyPress"), mk(2), mk(3), mk(4, "keyPress")];
+        const inputs = [mk(1, "keyPress"), swipe(2, Gesture.Down), swipe(3, Gesture.Down), swipe(4, Gesture.Right), mk(5, "keyPress")];
         inputs.forEach(ui => ch.input(ui));
 
         expect(drain(ch)).toEqual(inputs);
     });
+
+    for (const [what, gesture] of [["taps", Gesture.DoubleTap], ["swipes to the right", Gesture.Right]] as const)
+        test(`impatient ${what} count once, also with a letter after them`, () => {
+            const ch = new InputChannel();
+            const [first, second, latest, letter] = [swipe(1, gesture), swipe(2, gesture), swipe(3, gesture), mk(4, "keyPress")];
+            [first, second, latest, letter].forEach(ui => ch.input(ui));
+
+            expect(drain(ch)).toEqual([latest, letter]);
+        });
 
     test("what was meant for the voxlet that has just closed is dropped", () => {
         const ch = new InputChannel();
