@@ -421,6 +421,7 @@ export class PickVisitActivity extends PickOneActivity<IActivityDeclaration> {
         if (this.options.title) {
             const title = this.options.title;
             const ui = await this.say(title.title, {actor: title.actor});
+            this.forwardRejectedInput(ui, config);
             if (ui != null && ui.kind == "gesture" && ui.gesture == Gesture.Up) {
                 backOne = true;
             }

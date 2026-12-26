@@ -80,6 +80,7 @@ const hoisted = vi.hoisted(() => {
 
 import {Gesture} from "@voxmate/voxmate";
 import {Orchestrator} from "./orc";
+import {PickerRejectedInput} from "./pickers";
 import {RichActivity} from "./RichActivity";
 
 class TopActivityOrchestrator extends Orchestrator {
@@ -211,6 +212,25 @@ for (const [name, field] of Object.entries(FIELDS)) {
         });
     });
 }
+
+test("whoever types over the title of a menu that takes letters searches at once", async () => {
+    let first: unknown;
+    void new TopActivityOrchestrator().start(class extends RichActivity<void> {
+        protected override async run(): Promise<void> {
+            const menu = this.roll().setTitle("Stations");
+            menu.add("Jazz");
+            await menu.run({throwRejectedInput: true}).catch(e => {
+                if (!(e instanceof PickerRejectedInput)) throw e;
+                first = e.ui;
+            });
+        }
+    }).catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(500);
+    hoisted.deliver(hoisted.press("r"));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(first).toMatchObject({kind: "keyPress", char: "r"});
+    expect(hoisted.spoken).toEqual(["Stations"]);
+});
 
 test("a swipe over the first line of a form only skips that line", async () => {
     await open({});
