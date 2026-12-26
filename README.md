@@ -1,12 +1,108 @@
 # @voxmate/orc
 
-Voxmate ORC — the Orchestrator, Activity bases, and UI helpers voxlets are written against: `RollActivity` (speech + input loop), `RichActivity` (HTTP/tasks), `SmartListActivity`, socket activities, pickers, and friends.
-
-Voxlets import this surface as `voxmate/orc/*`; the Voxmate build pipeline resolves that alias to this package. Depends on `@voxmate/voxmate` (expected as a sibling `../common` checkout when developing in the Voxmate monorepo).
+What voxlets are written with: an `Orchestrator` that keeps a stack of activities, and activities with menus, questions, forms, players and sockets. Voxlets are apps for [Voxmate](https://voxmate.com) that blind people use by ear.
 
 ```
-npm install @voxmate/orc
+npm install @voxmate/orc @voxmate/voxmate
 ```
+
+[`@voxmate/voxmate`](https://www.npmjs.com/package/@voxmate/voxmate) is the engine's API below it. Its README explains private lines, voices, and which Voxmate a voxlet needs. Both packages contain TypeScript, which is compiled together with the voxlet.
+
+## A small voxlet
+
+`voxlet.json`:
+
+```json
+{
+    "name": "Door codes",
+    "description": "Keeps the code of your front door.",
+    "permissions": {}
+}
+```
+
+`main.ts`:
+
+```ts
+import {Orchestrator} from "@voxmate/orc/orc";
+import {RichActivity} from "@voxmate/orc/RichActivity";
+
+class DoorCodes extends RichActivity {
+    protected async run() {
+        const menu = this.roll();
+        menu.add("Front door").reveals(async () => localStorage.getItem("front"));
+        menu.add("Change the code", () => this.change());
+        await menu.run();
+    }
+
+    private async change() {
+        const answers = await this.fillForm({
+            prompt: "The code of your front door.",
+            fields: {
+                code: {type: "text", name: "Code", require: "yes", sensitive: true}
+            }
+        });
+        if (!answers)
+            return;
+        localStorage.setItem("front", answers.code);
+        await this.sayInfo("Saved.");
+    }
+}
+
+export async function main() {
+    await new Orchestrator().start(DoorCodes);
+}
+```
+
+`tsconfig.json`:
+
+```json
+{
+    "compilerOptions": {
+        "module": "esnext",
+        "moduleResolution": "bundler",
+        "target": "es2015",
+        "lib": ["es2019"],
+        "types": ["@voxmate/voxmate/types"],
+        "experimentalDecorators": true,
+        "noEmit": true
+    },
+    "include": ["**/*.ts"]
+}
+```
+
+`npx tsc` checks the types. Voxmate bundles the voxlet itself when it is published. To bundle it on your computer:
+
+```
+npx esbuild main.ts --bundle --format=iife --global-name=mainlib --target=es2015 --keep-names --outfile=main.js
+```
+
+## Secrets in a menu
+
+An entry that `reveals` a secret says only its name, followed by a sound of its own, `Sound.SecretHint`, and "Swipe right to read out loud." Swiping right reads the secret as a private line and sign by sign.
+
+```ts
+menu.add("Card number").reveals(async () => (await loadCard()).number);
+menu.add("Recovery phrase").reveals(phrase, {spell: false});
+```
+
+Give a function to fetch the secret only when it is asked for. `{spell: false}` is for ordinary words. An entry can't both `expand` and reveal.
+
+`sensitive()` keeps the name of an entry private, and `sensitive({showText: name})` lets the screen show it.
+
+A text field of a form with `sensitive: true` works the same way: once it is filled in, the form says only its name and plays the sound. Swiping right offers to read it out loud, to change it and, unless it is required, to clear it.
+
+## Leaving a form
+
+When somebody leaves a form after entering something, `fillForm` asks "Leave without saving?" and starts at No. After a yes it returns `undefined`. Screens of your own can ask the same:
+
+```ts
+if (await this.mayLeave(text !== savedText))
+    return;
+```
+
+## Opening another voxlet
+
+`await this.goto(ident, payload)` returns what the other voxlet hands back. When it can't be opened, `goto` tells the user why and returns `undefined`: "This voxlet is no longer shared." if its maker has withdrawn it, or "Please update Voxmate to open this app."
 
 ## Calling your backend
 
