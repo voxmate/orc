@@ -1,6 +1,6 @@
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {removeArrayElement} from "@voxmate/voxmate/utility/array";
-import {DeregisterFunction, Gesture, UserInput} from "@voxmate/voxmate";
+import {DeregisterFunction, Gesture, KeyKind, UserInput} from "@voxmate/voxmate";
 
 export const HALT_SENTINEL = Symbol("HALT");
 
@@ -29,6 +29,10 @@ type LiveClaim = {
 
 function isTyped(ui: UserInput): boolean {
     return ui.kind === "keyPress";
+}
+
+function isLetter(ui: UserInput): boolean {
+    return ui.kind === "keyPress" && ui.keyKind === KeyKind.Regular;
 }
 
 function isMove(ui: UserInput | undefined): boolean {
@@ -100,6 +104,19 @@ export class InputChannel {
         const later = this.queued.filter(isLater);
         this.queued = this.queued.filter(queued => !isLater(queued));
         return later;
+    }
+
+    takeKeysAfter(sequence: number): UserInput[] {
+        const isDue = (queued: UserInput) => isTyped(queued) && queued.sequence > sequence;
+        const keys = this.queued.filter(isDue);
+        this.queued = this.queued.filter(queued => !isDue(queued));
+        return keys;
+    }
+
+    takeQueuedLetter(): UserInput | null {
+        const letter = this.queued.find(queued => isLetter(queued) && this.isFresh(queued)) ?? null;
+        this.queued = this.queued.filter(queued => queued !== letter);
+        return letter;
     }
 
     dropQueuedBefore(sequence: number) {

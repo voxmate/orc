@@ -177,6 +177,8 @@ In a test, `touch` presses a part by its name:
 
 ## Leaving a form
 
+Somebody who knows a form doesn't have to hear it out: what they type goes into the current field, from the first letter on, even before the form has spoken.
+
 When somebody leaves a form after entering something, `fillForm` asks "Leave without saving?" and starts at No. After a yes it returns `undefined`. Screens of your own can ask the same:
 
 ```ts

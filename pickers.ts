@@ -159,7 +159,7 @@ export class PickOneActivity<T> extends Activity<T> {
 
     constructor(protected readonly config: IPickerConfig<T>,
                 protected readonly items: T[]) {
-        super({isSubordinate: true});
+        super({isSubordinate: true, takesText: config.throwRejectedInput});
     }
 
     protected unwrapItem(item: any): any {
