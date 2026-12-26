@@ -171,6 +171,10 @@ In a test, `touch` presses a part by its name:
   - touch: "Done"
 ```
 
+## Naming a square
+
+`nameOnCompass({i, j})` from `@voxmate/orc/navigation/compass` names a square of a grid of 3 by 3: "North Western" for the first column of the first row, "Central" for the middle. It fits `NavGrid` and `NavigatorActivity`, in which a swipe right leads to the next column. Never write such a list yourself: three of our games had left and right swapped that way.
+
 ## Leaving a form
 
 When somebody leaves a form after entering something, `fillForm` asks "Leave without saving?" and starts at No. After a yes it returns `undefined`. Screens of your own can ask the same:
