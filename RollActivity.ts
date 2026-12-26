@@ -13,6 +13,7 @@ import {Rolodex, RolodexEntryBuilder} from "./rolodex";
 import voxmate, {
     Actor,
     ClipboardDataKind,
+    Gesture,
     IInputMethods,
     IKeyPress,
     ISpeechOptions,
@@ -79,6 +80,8 @@ export interface IStringEditFieldConfig {
 }
 
 export type Secret = string | (() => Promise<string | null | undefined>);
+
+const MOVES = [Gesture.Up, Gesture.Down, Gesture.DoubleUp, Gesture.DoubleDown];
 
 
 export type Reminder = {
@@ -465,14 +468,24 @@ export abstract class RollActivity<T = any> extends Activity<T> {
 
     async sayAloud(secret: Secret, {spell = true}: {spell?: boolean} = {}): Promise<void> {
         let text: string | null | undefined;
+        let move: UserInput | undefined;
+        const movedOn = new ControllablePromise<null>();
+        const stopObserving = this.orchestrator.getTopActivity()?.observeInput(ui => {
+            if (ui.kind !== "gesture" || !MOVES.includes(ui.gesture)) return;
+            move = ui;
+            movedOn.resolve(null);
+        });
         try {
-            text = typeof secret === "function" ? await this.freeze(secret()) : secret;
+            text = typeof secret === "function" ? await this.freeze(Promise.race([secret(), movedOn])) : secret;
         } catch (e) {
             if (this.isFlowControl(e)) throw e;
             this.sound(Sound.Bad);
             await this.sayDynamicInfo("I can't get it right now. Try again later.", {forwardInterrupt: true});
             return;
+        } finally {
+            stopObserving?.();
         }
+        if (move) return this.rejectUI(move);
         if (text?.trim())
             await this.say(text, {actor: Actor.DynamicContent, sensitive: true, spell, forwardInterrupt: true});
         else await this.sayDynamicInfo("There is nothing in it.", {forwardInterrupt: true});

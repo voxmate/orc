@@ -52,7 +52,7 @@ beforeEach(() => {
     vi.spyOn(activity, "setTimeout").mockImplementation(() => () => {});
     vi.spyOn(activity, "exec").mockImplementation(async (child: any) =>
         child instanceof PickVisitActivity ? readAloud(child) : child.run());
-    vi.spyOn(activity, "orchestrator", "get").mockReturnValue({lastUserInputSequence: 0});
+    vi.spyOn(activity, "orchestrator", "get").mockReturnValue({lastUserInputSequence: 0, getTopActivity: () => null});
     vi.spyOn(activity, "outcome", "get").mockReturnValue({kind: "ended"});
 });
 

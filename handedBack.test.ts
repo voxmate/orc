@@ -83,11 +83,13 @@ class TopActivityOrchestrator extends Orchestrator {
     }
 }
 
+let fetchTheSecret: () => Promise<string>;
+
 class Cards extends RollActivity<void> {
     protected override async run(): Promise<void> {
         await this.sayInfo("Your turn", {forwardInterrupt: true});
         const menu = this.roll();
-        menu.add("First").reveals("aB3");
+        menu.add("First").reveals(fetchTheSecret);
         for (const name of ["Second", "Third", "Fourth", "Fifth"]) menu.add(name);
         await menu.run();
     }
@@ -109,6 +111,7 @@ beforeEach(() => {
     vi.useFakeTimers();
     hoisted.spoken.length = 0;
     hoisted.lengthOfALine = 2_000;
+    fetchTheSecret = async () => "aB3";
 });
 
 afterEach(async () => {
@@ -143,4 +146,14 @@ test("a swipe right over the line before a menu never chooses a row that wasn't 
 test("a swipe down over the line before a menu starts it one row on", async () => {
     await open();
     expect(await swipe(Gesture.Down)).toEqual(["Second"]);
+});
+
+test("a swipe down while a secret is being fetched goes on at once, and nothing is read", async () => {
+    fetchTheSecret = () => new Promise(resolve => setTimeout(() => resolve("aB3"), 4_000));
+    await open();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await swipe(Gesture.Right)).toEqual([]);
+    expect(await swipe(Gesture.Down)).toEqual(["Second"]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(hoisted.spoken).toEqual(["Second"]);
 });
