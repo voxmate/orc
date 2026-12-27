@@ -564,13 +564,12 @@ export abstract class RollActivity<T = any> extends Activity<T> {
     }
 
     private async leaveFor(ident: string, payload?: any, version?: number): Promise<IVoxletExecutionResult> {
-        let ownInputsFrom: number | undefined;
+        let result: IVoxletExecutionResult | undefined;
         try {
-            const result = await this.wrap(voxmate.system.goto(ident, payload, version, this.orchestrator.lastUsedInput));
-            ownInputsFrom = result.ownInputsFrom ?? undefined;
+            result = await this.wrap(voxmate.system.goto(ident, payload, version, this.orchestrator.lastUsedInput));
             return result;
         } finally {
-            this.orchestrator.forgetInputFromBefore(ownInputsFrom);
+            this.orchestrator.forgetInputFromBefore(result?.ownInputsFrom ?? undefined, result?.handedOverUpTo ?? undefined);
         }
     }
 

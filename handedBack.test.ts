@@ -9,6 +9,7 @@ const hoisted = vi.hoisted(() => {
         playing: null as any,
         spoken: [] as string[],
         lengthOfALine: 0,
+        closeField: none as (handedOver: any[]) => void,
         swipe: (gesture: number) => ({
             kind: "gesture", gesture, source: 0, isInterrupt: false, sequence: ++engine.lastSequence, origin: Date.now()
         }),
@@ -22,7 +23,22 @@ const hoisted = vi.hoisted(() => {
     (globalThis as Record<string, unknown>)["localStorage"] = {getItem: () => null, setItem: none};
     (globalThis as Record<string, unknown>)["voxmate"] = {
         environment: {info: () => ({device: {platform: "simulator"}, features: ["beta-update-6"]})},
-        system: {telemetry: {error: none}},
+        system: {
+            telemetry: {error: none},
+            goto: () => {
+                let finish: any;
+                const closing: any = new Promise(resolve => finish = resolve);
+                engine.closeField = handedOver => {
+                    finish({
+                        timeTaken: 1, code: 0, data: "bob",
+                        ownInputsFrom: handedOver[0].sequence, handedOverUpTo: handedOver[handedOver.length - 1].sequence
+                    });
+                    setTimeout(() => handedOver.forEach(ui => engine.subscriber(ui)), 20);
+                };
+                closing.cancel = none;
+                return closing;
+            }
+        },
         settings: {getVoxmateSettings: async () => ({enableHapticFeedbackOnMenuOptions: false})},
         events: {subscribe: () => none},
         input: {
@@ -95,8 +111,17 @@ class Cards extends RollActivity<void> {
     }
 }
 
-async function open() {
-    void new TopActivityOrchestrator().start(Cards).catch(() => undefined);
+class Fields extends RollActivity<void> {
+    protected override async run(): Promise<void> {
+        const menu = this.roll();
+        for (const name of ["First", "Second", "Third", "Fourth"])
+            menu.add(name, async () => void await this.editField());
+        await menu.run({throwRejectedInput: true});
+    }
+}
+
+async function open(activity: new () => RollActivity<void> = Cards) {
+    void new TopActivityOrchestrator().start(activity).catch(() => undefined);
     await vi.advanceTimersByTimeAsync(500);
 }
 
@@ -156,4 +181,17 @@ test("a swipe down while a secret is being fetched goes on at once, and nothing 
     expect(await swipe(Gesture.Down)).toEqual(["Second"]);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(hoisted.spoken).toEqual(["Second"]);
+});
+
+test("swipes made while a field closed all count, and the place before them isn't read again", async () => {
+    await open(Fields);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await swipe(Gesture.Right)).toEqual([]);
+
+    const madeMeanwhile = [Gesture.Down, Gesture.Down].map(hoisted.swipe);
+    await vi.advanceTimersByTimeAsync(10_000);
+    hoisted.closeField(madeMeanwhile.map(ui => ({...ui, origin: Date.now()})));
+    await vi.advanceTimersByTimeAsync(300);
+
+    expect(hoisted.spoken).toEqual(["Third"]);
 });

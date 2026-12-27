@@ -305,6 +305,7 @@ export class Orchestrator {
     private _wasLastUsedALetter = true;
     private _inFrontAgainAt = 0;
     private _ownInputsFrom = Infinity;
+    private _handedOverUpTo = NO_INPUT_YET;
     private _arrival = new ControllablePromise<void>();
 
     private _voxmateSettings: IVoxmateSettings | undefined = undefined;
@@ -456,7 +457,15 @@ export class Orchestrator {
         this._arrival = new ControllablePromise<void>();
     }
 
+    async everythingHandedOver() {
+        const latest = this._handedOverUpTo;
+        this._handedOverUpTo = NO_INPUT_YET;
+        if (latest > this._latestArrival)
+            await this.everythingBefore({sequence: latest});
+    }
+
     async everythingHandedBack(): Promise<boolean> {
+        await this.everythingHandedOver();
         if (!this._returnsAs.size)
             return false;
         await this.everythingBefore({sequence: Math.max(...this._returnsAs)});
@@ -493,9 +502,10 @@ export class Orchestrator {
         this._returnsAs.add(returnsAs);
     }
 
-    forgetInputFromBefore(ownInputsFrom: number = Infinity) {
+    forgetInputFromBefore(ownInputsFrom: number = Infinity, handedOverUpTo: number = NO_INPUT_YET) {
         this._inFrontAgainAt = Date.now();
         this._ownInputsFrom = ownInputsFrom;
+        this._handedOverUpTo = handedOverUpTo;
         this._returning.length = 0;
         this._returnsAs.clear();
         this.getTopActivity()?.dropInputsBefore(ownInputsFrom);
@@ -1048,7 +1058,8 @@ export abstract class Activity<T = any> {
 
         const interrupt = this.getInterrupt();
         activity.setInterrupt(interrupt);
-        activity._inputs.queue(this._inputs.takeQueuedMove());
+        for (let move = this._inputs.takeQueuedMove(); move; move = this._inputs.takeQueuedMove())
+            activity._inputs.queue(move);
 
         let suspendNavigationAfterExecute = false;
         if (this.orchestrator.isNavigationSuspended) {

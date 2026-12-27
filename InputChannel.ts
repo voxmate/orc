@@ -39,9 +39,9 @@ function isMove(ui: UserInput | undefined): boolean {
     return ui?.kind === "gesture" && (ui.gesture === Gesture.Up || ui.gesture === Gesture.Down);
 }
 
-function withoutSuperseded(inputs: UserInput[]): UserInput[] {
+function withoutSuperseded(inputs: UserInput[], everyMoveCounts: boolean): UserInput[] {
     const lastLetter = inputs.map(isTyped).lastIndexOf(true);
-    return inputs.filter((ui, i) => i === inputs.length - 1 || isTyped(ui) || isTyped(inputs[i + 1]) || i < lastLetter && isMove(ui));
+    return inputs.filter((ui, i) => i === inputs.length - 1 || isTyped(ui) || isTyped(inputs[i + 1]) || isMove(ui) && (everyMoveCounts || i < lastLetter));
 }
 
 export class InputChannel {
@@ -207,11 +207,11 @@ export class InputChannel {
     }
 
     private dropOutdated() {
-        this.queued = withoutSuperseded(this.queued.filter(queued => this.isFresh(queued)));
+        this.queued = withoutSuperseded(this.queued.filter(queued => this.isFresh(queued)), this.takesText);
     }
 
     private isFresh(ui: UserInput): boolean {
-        if (isTyped(ui) && this.takesText)
+        if (this.takesText && (isTyped(ui) || isMove(ui)))
             return true;
         const waitedSince = isTyped(ui) ? Math.max(ui.origin, this.openedAt ?? Date.now()) : ui.origin;
         return Date.now() - waitedSince < INPUT_REPLAY_TTL_MS;

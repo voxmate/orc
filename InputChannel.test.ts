@@ -187,6 +187,17 @@ describe("letters typed before the activity opened", () => {
         }
     });
 
+    test("never go stale where text is typed, and neither do the moves between them, each of which counts", () => {
+        const ch = new InputChannel();
+        ch.keepLetters();
+        ch.open();
+        const inputs = [swipe(1, Gesture.Down), swipe(2, Gesture.Down), swipe(3, Gesture.Up)];
+        inputs.forEach(ui => ch.input(ui));
+        vi.advanceTimersByTime(60 * INPUT_REPLAY_TTL_MS);
+
+        expect(drain(ch)).toEqual(inputs);
+    });
+
     test("wait until it opens, and go stale only after that", async () => {
         vi.setSystemTime(0);
         const ch = new InputChannel();
