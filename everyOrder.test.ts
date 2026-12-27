@@ -82,7 +82,7 @@ const hoisted = vi.hoisted(() => {
 
         comesBack: (fields: object) => {
             const returning = {...fields, isInterrupt: false, sequence: ++engine.lastSequence, origin: Date.now()} as Input;
-            setTimeout(() => engine.arrive(returning), 0);
+            setTimeout(() => engine.subscriber(returning), 0);
             return returning.sequence;
         }
     };
