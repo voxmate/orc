@@ -30,6 +30,15 @@ function track<T>(promise: Promise<T>): { value?: T; reason?: unknown; done: boo
     return state;
 }
 
+function drain(ch: InputChannel): UserInput[] {
+    const taken: UserInput[] = [];
+    for (let claim = ch.claim(); claim.held; claim = ch.claim()) {
+        taken.push(claim.held);
+        claim.commit();
+    }
+    return taken;
+}
+
 describe("rendezvous (last-consumer-wins)", () => {
 
     test("a waiting consumer receives the next input", async () => {
@@ -84,15 +93,6 @@ describe("rendezvous (last-consumer-wins)", () => {
 });
 
 describe("typed letters", () => {
-
-    function drain(ch: InputChannel): UserInput[] {
-        const taken: UserInput[] = [];
-        for (let claim = ch.claim(); claim.held; claim = ch.claim()) {
-            taken.push(claim.held);
-            claim.commit();
-        }
-        return taken;
-    }
 
     test("none is lost while nobody is listening, and they come out in the order they were typed", () => {
         const ch = new InputChannel();
