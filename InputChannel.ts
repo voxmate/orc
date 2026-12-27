@@ -55,6 +55,7 @@ export function isLetter(ui: UserInput | null | undefined): boolean {
 export const lastOf = <T>(list: T[]): T | undefined => list[list.length - 1];
 export const isMove = (ui: UserInput | undefined) => isOneOf(MOVES, ui);
 export const isChoice = (ui: UserInput | undefined) => ui?.kind === "object" || isOneOf(CHOICES, ui);
+export const isPoke = (ui: UserInput | undefined) => isOneOf([Gesture.Poke], ui);
 export const isWayOut = (ui: UserInput | undefined) => isOneOf(WAYS_OUT, ui);
 
 export class InputChannel {
@@ -115,10 +116,11 @@ export class InputChannel {
         return null;
     }
 
-    relevant(keys: UserInput[], seenUpTo: number = Infinity, cutBy?: UserInput): UserInput[] {
+    relevant(all: UserInput[], seenUpTo: number = Infinity, cutBy?: UserInput): UserInput[] {
+        const keys = all.filter((ui, i) => !isPoke(ui) || i === all.length - 1);
         const isNew = (ui: UserInput) => ui.sequence > seenUpTo || ui.sequence === cutBy?.sequence;
         const due = keys.filter((ui, i) => (isNew(ui) || this.isFresh(ui, keys.slice(0, i), keys.slice(i + 1))) && !this.wasChosenElsewhere(ui));
-        return due.filter((ui, i) => isNew(ui) || !this.isSuperseded(ui, due.slice(i + 1)));
+        return due.filter((ui, i) => isNew(ui) || !this.isSuperseded(ui, due.slice(i + 1).filter(later => !isPoke(later))));
     }
 
     get isAsking(): boolean {

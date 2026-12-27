@@ -258,3 +258,29 @@ test("a key that a line hands on counts, however old it is by the voxlet's clock
     await vi.advanceTimersByTimeAsync(100);
     expect(heard).toEqual(["Down"]);
 });
+
+test("the sign that a voxlet has closed takes no swipe away and stands before no letter", async () => {
+    class Form extends Activity<void> {
+        constructor() {
+            super({takesText: true});
+        }
+
+        protected override async run(): Promise<void> {
+            await this.delay(3_000);
+            for (let ui = this.takeWaitingInput(); ui; ui = this.takeWaitingInput())
+                heard.push(nameOf(ui));
+        }
+    }
+
+    await openAfter(Menu);
+    phone.keys.give(phone.keys.make(swipe(Gesture.Down)));
+    phone.keys.give(phone.keys.make(swipe(Gesture.Poke)));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(phone.spoken).toContain("Second");
+    Orchestrator.global!.getTopActivity()!.end();
+    await vi.advanceTimersByTimeAsync(100);
+
+    await openAfter(Form, swipe(Gesture.Down), swipe(Gesture.Poke), letter("a"));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(heard).toEqual(["Down", "a"]);
+});

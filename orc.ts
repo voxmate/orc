@@ -29,7 +29,7 @@ import {removeArrayElement} from "@voxmate/voxmate/utility/array";
 import {IDict} from "@voxmate/voxmate/utility/types";
 import {zoning} from "@voxmate/voxmate/utility/zone";
 import {AsyncAction} from "./types";
-import {HALT_SENTINEL, INPUT_REPLAY_TTL_MS, InputChannel, type InputClaim, isLetter, isMove, isWayOut, lastOf, type Wanted} from "./InputChannel";
+import {HALT_SENTINEL, INPUT_REPLAY_TTL_MS, InputChannel, type InputClaim, isLetter, isMove, isPoke, isWayOut, lastOf, type Wanted} from "./InputChannel";
 import {segmentClauses, STREAM_SEGMENT_MAX_CHARS} from "./sayStream";
 
 const ORC_LS_NAMESPACE = "__voxmate_orc";
@@ -456,7 +456,7 @@ export class Orchestrator {
 
     private cutsALineShort(ui: UserInput): boolean {
         return ui.kind === "keyPress" || ui.kind === "object"
-            || ui.kind === "gesture" && ![Gesture.Poke, ...OWN_GESTURES, ...this._speaksOnOver].includes(ui.gesture);
+            || ui.kind === "gesture" && !isPoke(ui) && ![...OWN_GESTURES, ...this._speaksOnOver].includes(ui.gesture);
     }
 
     async playUntilCut(line: IVoxmatePromise<IAudioResult>, playing: Promise<IAudioResult>): Promise<IAudioResult> {
@@ -2110,7 +2110,7 @@ export abstract class Activity<T = any> {
     }
 
     private get wasTypedAhead(): boolean {
-        return this.orchestrator.waitingFor(this).some(ui => this._keys.takesText || ui.kind === "keyPress");
+        return this.orchestrator.waitingFor(this).some(ui => !isPoke(ui) && (this._keys.takesText || ui.kind === "keyPress"));
     }
 
     async invokeHint(): Promise<boolean> {
