@@ -463,7 +463,9 @@ export class Orchestrator {
     }
 
     private readNextFor(top: Activity): boolean {
-        const wanted = top._keys.wants(this.waitingFor(top), ui => this.wantedByEveryScreen(ui));
+        if (top._keys.isAsking)
+            this.strikeWhatChoosesUnheard(top);
+        const wanted = top._keys.wants(voxmate.input.keys(), ui => this.wantedByEveryScreen(ui));
         if (!wanted)
             return false;
         this.read(wanted.ui);
@@ -481,13 +483,15 @@ export class Orchestrator {
     }
 
     waitingFor(screen: Activity): UserInput[] {
-        const keys = voxmate.input.keys();
-        const struck = screen._keys.lastChoiceBehindLetters(keys);
+        return screen._keys.relevant(voxmate.input.keys());
+    }
+
+    strikeWhatChoosesUnheard(screen: Activity) {
+        const struck = screen._keys.lastChoiceBehindLetters(voxmate.input.keys());
         if (!struck)
-            return keys;
+            return;
         this.read(struck);
         voxmate.audio.haptic(HapticSignal.Tick);
-        return keys.filter(ui => ui.sequence > struck.sequence);
     }
 
     read(ui: UserInput) {
@@ -509,7 +513,7 @@ export class Orchestrator {
 
     takeWhatSkips(): UserInput | null {
         const top = this.getTopActivity();
-        const next = top?._keys.relevant(this.waitingFor(top))[0];
+        const next = top && this.waitingFor(top)[0];
         if (!next || next.sequence !== this._skips)
             return null;
         this._skips = null;
@@ -519,7 +523,7 @@ export class Orchestrator {
 
     takeWhatCutALineShort(cutBy: UserInput): UserInput | null {
         const top = this.getTopActivity();
-        const ui = top?._keys.relevant(this.waitingFor(top), cutBy)[0];
+        const ui = top?._keys.relevant(voxmate.input.keys(), cutBy)[0];
         if (!ui)
             return null;
         this.read(ui);
@@ -1640,8 +1644,7 @@ export abstract class Activity<T = any> {
     }
 
     protected async sayUntilTyping(text: Sayable): Promise<void> {
-        const isTyping = () => this._keys.relevant(this.orchestrator.waitingFor(this)).some(isLetter);
-        const ui = isTyping() ? null : await this.sayDynamicInfo(text);
+        const ui = this.orchestrator.waitingFor(this).some(isLetter) ? null : await this.sayDynamicInfo(text);
         if (isLetter(ui))
             this.rejectUI(ui);
     }
@@ -1712,7 +1715,8 @@ export abstract class Activity<T = any> {
 
     protected takeWaiting(isWanted: (ui: UserInput) => boolean = () => true): UserInput | null {
         this.orchestrator.readOn();
-        const waiting = this._keys.relevant(this.orchestrator.waitingFor(this));
+        this.orchestrator.strikeWhatChoosesUnheard(this);
+        const waiting = this.orchestrator.waitingFor(this);
         const ui = this._keys.takesText ? waiting.slice(0, 1).find(isWanted) : waiting.find(isWanted);
         if (!ui)
             return null;
@@ -2034,8 +2038,7 @@ export abstract class Activity<T = any> {
     }
 
     private get wasTypedAhead(): boolean {
-        const waiting = this._keys.relevant(this.orchestrator.waitingFor(this));
-        return waiting.some(ui => this._keys.takesText || ui.kind === "keyPress");
+        return this.orchestrator.waitingFor(this).some(ui => this._keys.takesText || ui.kind === "keyPress");
     }
 
     async invokeHint(): Promise<boolean> {

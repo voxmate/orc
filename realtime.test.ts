@@ -135,7 +135,7 @@ function attachStubOrchestrator(activity: Activity): void {
         getActivitiesAbove: () => [],
         takeWhatSkips: () => null,
         readOn: () => undefined,
-        waitingFor: () => [],
+        waitingFor: () => [], strikeWhatChoosesUnheard: () => undefined,
         exec: async (child: Activity) => {
             attachStubOrchestrator(child);
             await (child as any).init();

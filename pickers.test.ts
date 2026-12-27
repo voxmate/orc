@@ -93,7 +93,7 @@ beforeEach(() => {
     hoisted.sounds.length = 0;
 });
 
-Object.defineProperty(PickOneActivity.prototype, "orchestrator", {value: {readOn: () => undefined, waitingFor: () => []}});
+Object.defineProperty(PickOneActivity.prototype, "orchestrator", {value: {readOn: () => undefined, waitingFor: () => [], strikeWhatChoosesUnheard: () => undefined}});
 
 describe("picker rejection forwarding", () => {
 

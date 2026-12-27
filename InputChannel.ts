@@ -115,6 +115,10 @@ export class InputChannel {
         return due.filter((ui, i) => ui.sequence === cutBy?.sequence || !this.isSuperseded(ui, due.slice(i + 1)));
     }
 
+    get isAsking(): boolean {
+        return this.claims.at(-1)?.isMet === false;
+    }
+
     lastChoiceBehindLetters(keys: UserInput[]): UserInput | null {
         const firstLetter = keys.findIndex(isTyped);
         if (this.takesText || firstLetter < 0)

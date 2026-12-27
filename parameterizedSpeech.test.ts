@@ -70,7 +70,7 @@ function attachStubOrchestrator(activity: Activity): void {
         useWhatCutALineShort: async (input: unknown) => input,
         takeWhatSkips: () => null,
         readOn: () => undefined,
-        waitingFor: () => [],
+        waitingFor: () => [], strikeWhatChoosesUnheard: () => undefined,
         isAttached: () => true,
         isStopped: () => false,
     };
