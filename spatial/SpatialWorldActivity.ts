@@ -279,7 +279,7 @@ export abstract class SpatialWorldActivity<T = any> extends RollActivity<T> {
 
     private async offerRetry(reason: LoadFailure): Promise<void> {
         const question = `${this.waitingTexts.failures[reason]} Do you want to try again?`;
-        if (await this.aside(() => this.confirm(question, false, true), {ducked: true}))
+        if (await this.aside(() => this.confirm(question, false, true, {canAnswerAtOnce: true}), {ducked: true}))
             this.retry();
         else
             await this.remark("You can try again from the menu.");

@@ -35,6 +35,7 @@ import {segmentClauses, STREAM_SEGMENT_MAX_CHARS} from "./sayStream";
 const ORC_LS_NAMESPACE = "__voxmate_orc";
 const LONGEST_WAIT_FOR_ARRIVAL_MS = 200;
 const NO_INPUT_YET = -1;
+const OWN_GESTURES = [Gesture.CircleClockwise];
 
 class HttpError extends Error {
     constructor(readonly code: string) {
@@ -386,7 +387,7 @@ export class Orchestrator {
 
     private beginMonitoringEvents() {
 
-        voxmate.input.setGestureScopingIntent([Gesture.CircleClockwise]);
+        voxmate.input.setGestureScopingIntent(OWN_GESTURES);
         voxmate.input.setCommandScopingIntent(true);
         voxmate.input.setRecordingScopingIntent(true);
 
@@ -576,6 +577,15 @@ export class Orchestrator {
         voxmate.input.setCommandScopingIntent(false);
         voxmate.input.setRecordingScopingIntent(false);
         voxmate.input.setGestureScopingIntent([]);
+    }
+
+    async speakingOnOver<T>(gestures: Gesture[], speak: () => Promise<T>): Promise<T> {
+        voxmate.input.setGestureScopingIntent([...OWN_GESTURES, ...gestures]);
+        try {
+            return await speak();
+        } finally {
+            voxmate.input.setGestureScopingIntent(OWN_GESTURES);
+        }
     }
 
     async start(ac: IActivityConstructor<any> | Activity): Promise<any> {
@@ -1491,6 +1501,15 @@ export abstract class Activity<T = any> {
             return rest;
         }
         return {...options, sayId: qualified};
+    }
+
+    protected async sayOnce(text: Sayable, options?: IExtendedSpeechOptions): Promise<IAudioResult> {
+        const result = await this.wrap(voxmate.audio.say(await text, this.qualifySpeechOptions(options)));
+        if (result.interrupted) {
+            await this.orchestrator.handleSpecialUserInput(result.interruptionInput);
+            await this.haltIfEnded();
+        }
+        return result;
     }
 
     async say<T extends Sayable | TokenStream>(text: T, options?: ExtendedSpeechOptionsFor<T>): Promise<UserInput | null> {

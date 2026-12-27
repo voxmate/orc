@@ -184,6 +184,17 @@ if (await this.mayLeave(text !== savedText))
     return;
 ```
 
+## Asking for a yes
+
+```ts
+if (await this.confirm(`Delete ${note.title}?`))
+    this.notes.delete(note);
+```
+
+`confirm` accepts a yes only after the question was read to its end. Whoever swipes right earlier feels and hears a tick, and the question goes on. A swipe left is a no at any time, and so is a question that the phone can't play. With `confirm(question, true)` the choice starts at "No", which suits everything that can't be undone.
+
+If nothing is lost by a hasty yes, let people who know the question answer while it is being read: `confirm("Another game?", false, false, {canAnswerAtOnce: true})`. Don't use it where something is deleted, sent, called or paid.
+
 ## Asking an AI
 
 ```ts

@@ -46,13 +46,19 @@ beforeEach(() => {
         shown.push(options?.showText);
         return null;
     });
+    vi.spyOn(activity, "sayOnce").mockImplementation(async (text: unknown, options: any) => {
+        await activity.say(text, options);
+        return {playedToCompletion: true, interrupted: false, interruptionInput: null};
+    });
     vi.spyOn(activity, "asSayGroup").mockImplementation(async (group: any) => (await group(), null));
     vi.spyOn(activity, "freeze").mockImplementation(async (work: any) => await work);
     vi.spyOn(activity, "wrap").mockImplementation(async (work: any) => await work);
     vi.spyOn(activity, "setTimeout").mockImplementation(() => () => {});
     vi.spyOn(activity, "exec").mockImplementation(async (child: any) =>
         child instanceof PickVisitActivity ? readAloud(child) : child.run());
-    vi.spyOn(activity, "orchestrator", "get").mockReturnValue({lastUserInputSequence: 0, getTopActivity: () => null});
+    vi.spyOn(activity, "orchestrator", "get").mockReturnValue({
+        lastUserInputSequence: 0, getTopActivity: () => null, speakingOnOver: (_: unknown, speak: () => Promise<unknown>) => speak()
+    });
     vi.spyOn(activity, "outcome", "get").mockReturnValue({kind: "ended"});
 });
 
