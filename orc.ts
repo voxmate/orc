@@ -1637,7 +1637,7 @@ export abstract class Activity<T = any> {
         while (speech == null && retry) {
             try {
                 const line = voxmate.audio.say(await text, qualifiedOptions);
-                speech = qualifiedOptions?.channel ? await this.wrap(line) : await this.orchestrator.playUntilCut(line, this.wrap(line));
+                speech = await this.wrap(line);
             } catch (e) {
                 if (this.isFlowControl(e))
                     throw e;
