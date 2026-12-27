@@ -269,7 +269,7 @@ async function walk(keys: string[], field: object, pausesAfterSingleKeys: boolea
             const result = await fillIn(keys, order, key => !!(choice >> key & 1), field);
             walked++;
             if (result !== expected)
-                wrong.push(`${result.startsWith("never") ? "" : "WORDS "}${order.join(" ")}, waits ${choice.toString(2).padStart(keys.length + 1, "0")}: ${result}`);
+                wrong.push(`${order.join(" ")}, waits ${choice.toString(2).padStart(keys.length + 1, "0")}: ${result}`);
             await leave();
         }
     return {walked, wrong: wrong.length, first: wrong.slice(0, 12)};
