@@ -9,6 +9,7 @@ import {
     SimpleSayable,
     UPDATE_VOXMATE_FIRST
 } from "./orc";
+import {HearOutActivity} from "./HearOutActivity";
 import {Rolodex, RolodexEntryBuilder} from "./rolodex";
 import voxmate, {
     Actor,
@@ -51,6 +52,10 @@ export interface IBackgroundLoopController extends IBackgroundSoundController {
 
 
 const DEFAULT_CONFIRM_PROMPT = "Are you sure?";
+
+export interface IConfirmOptions extends ISpeechOptions {
+    canAnswerAtOnce?: boolean;
+}
 
 export interface EditorInvoke {
     type: "edit" | "search";
@@ -510,12 +515,19 @@ export abstract class RollActivity<T = any> extends Activity<T> {
     }
 
     async confirm(prompt: Sayable = DEFAULT_CONFIRM_PROMPT, discourage: boolean = false, asMenu: boolean = false,
-                  speech: ISpeechOptions = {}): Promise<boolean> {
+                  {canAnswerAtOnce = false, ...speech}: IConfirmOptions = {}): Promise<boolean> {
+
+        const isHeardOutFirst = !discourage && !canAnswerAtOnce;
+        const actor = asMenu ? Actor.DynamicInformational : Actor.DynamicContent;
+        if (isHeardOutFirst && !await this.exec(new HearOutActivity(prompt, {actor, ...speech})))
+            return false;
+
         const dex = this.roll();
 
         if (discourage || asMenu) {
 
-            await this.sayDynamicInfo(prompt, speech);
+            if (!isHeardOutFirst)
+                await this.sayDynamicInfo(prompt, speech);
 
             if (discourage) {
                 dex.add("No", async () => false);
@@ -525,8 +537,11 @@ export abstract class RollActivity<T = any> extends Activity<T> {
                 dex.add("No", async () => false);
             }
         } else {
+            let wasJustHeard = isHeardOutFirst;
             dex.add(async () => {
-                await this.sayDynamicContent(prompt, speech);
+                if (!wasJustHeard)
+                    await this.sayDynamicContent(prompt, speech);
+                wasJustHeard = false;
                 await this.sayDynamicInfo("Swipe right to confirm");
             }, async () => {
                 return true;
