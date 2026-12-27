@@ -66,7 +66,7 @@ class KeyReader extends Orchestrator {
     }
 }
 
-const reader = new KeyReader();
+let reader = new KeyReader();
 
 class DetachedActivity extends ThunkActivity {
 
@@ -79,7 +79,7 @@ class DetachedActivity extends ThunkActivity {
     input(ui: UserInput) {
         reader.top = this;
         hoisted.keys.add(ui);
-        reader.readOn();
+        reader.readNewKeys();
     }
 
     private readonly stubOrchestrator = {
@@ -161,7 +161,7 @@ beforeEach(() => {
     hoisted.grounded.length = 0;
     hoisted.telemetryError.mockClear();
     hoisted.keys.reset();
-    reader.top = null;
+    reader = new KeyReader();
 });
 
 afterEach(() => {

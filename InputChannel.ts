@@ -84,6 +84,10 @@ export class InputChannel {
         this.openedAt = Date.now();
     }
 
+    hasTaken() {
+        this.lastTakenAt = Date.now();
+    }
+
     observe(handler: (ui: UserInput) => void): DeregisterFunction {
         this.observers.push(handler);
         return () => removeArrayElement(this.observers, handler);
@@ -100,10 +104,10 @@ export class InputChannel {
         return () => removeArrayElement(this.taps, tap);
     }
 
-    wants(keys: UserInput[], isForEveryScreen: (ui: UserInput) => Wanted | null = () => null): Wanted | null {
+    wants(keys: UserInput[], seenUpTo: number = Infinity, isForEveryScreen: (ui: UserInput) => Wanted | null = () => null): Wanted | null {
         if (this._disposed)
             return null;
-        for (const ui of this.relevant(keys)) {
+        for (const ui of this.relevant(keys, seenUpTo)) {
             const wanted = isForEveryScreen(ui) ?? this.wantedByATap(ui) ?? this.wantedByAClaim(ui);
             if (wanted || this.takesText)
                 return wanted;
@@ -111,9 +115,10 @@ export class InputChannel {
         return null;
     }
 
-    relevant(keys: UserInput[], cutBy?: UserInput): UserInput[] {
-        const due = keys.filter((ui, i) => this.isFresh(ui, keys.slice(0, i)) && !this.wasChosenElsewhere(ui));
-        return due.filter((ui, i) => ui.sequence === cutBy?.sequence || !this.isSuperseded(ui, due.slice(i + 1)));
+    relevant(keys: UserInput[], seenUpTo: number = Infinity, cutBy?: UserInput): UserInput[] {
+        const isNew = (ui: UserInput) => ui.sequence > seenUpTo || ui.sequence === cutBy?.sequence;
+        const due = keys.filter((ui, i) => (isNew(ui) || this.isFresh(ui, keys.slice(0, i))) && !this.wasChosenElsewhere(ui));
+        return due.filter((ui, i) => isNew(ui) || !this.isSuperseded(ui, due.slice(i + 1)));
     }
 
     get isAsking(): boolean {
@@ -141,10 +146,7 @@ export class InputChannel {
         if (!claim || claim.isMet)
             return null;
         return {
-            ui, isFinal: false, hand: () => {
-                this.lastTakenAt = Date.now();
-                claim.meet(ui);
-            }
+            ui, isFinal: false, hand: () => claim.meet(ui)
         };
     }
 

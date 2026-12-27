@@ -34,8 +34,7 @@ class Screen {
 
     input(ui: UserInput) {
         phone.keys.add(ui);
-        this.channel.show(ui);
-        this.orchestrator.readOn();
+        this.orchestrator.readNewKeys();
     }
 
     claim() {

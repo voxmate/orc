@@ -302,6 +302,7 @@ export class Orchestrator {
     private _isReading = false;
     private _lookAgain: DeregisterFunction | null = null;
     private _latestShown = NO_KEY_YET;
+    private _seenUpTo = NO_KEY_YET;
     private _lastReadAt = 0;
     private _skips: number | null = null;
     private readonly _usedForGood = new Set<number>();
@@ -389,10 +390,7 @@ export class Orchestrator {
         voxmate.input.setCommandScopingIntent(true);
         voxmate.input.setRecordingScopingIntent(true);
 
-        this.stopReading = voxmate.input.onKey(() => {
-            this.showNewKeys();
-            this.readOn(true);
-        });
+        this.stopReading = voxmate.input.onKey(() => this.readNewKeys());
 
         this.unsubscribeFromEvents = voxmate.events.subscribe(event => {
             if (event.kind === "settings")
@@ -442,6 +440,12 @@ export class Orchestrator {
         return false;
     }
 
+    readNewKeys() {
+        this.showNewKeys();
+        this.readOn(true);
+        this._seenUpTo = this._latestShown;
+    }
+
     private showNewKeys() {
         for (const ui of voxmate.input.keys()) {
             if (ui.sequence <= this._latestShown) continue;
@@ -469,7 +473,7 @@ export class Orchestrator {
         if (isAsking)
             this.strikeWhatChoosesUnheard(top);
         const keys = voxmate.input.keys();
-        const wanted = top._keys.wants(keys, ui => isAtRest || isAsking ? this.wantedByEveryScreen(ui) : null)
+        const wanted = top._keys.wants(keys, this._seenUpTo, ui => isAtRest || isAsking ? this.wantedByEveryScreen(ui) : null)
             ?? (isAtRest ? this.wayOutThatWaitedTooLong(keys) : null);
         if (!wanted)
             return false;
@@ -505,7 +509,7 @@ export class Orchestrator {
     }
 
     waitingFor(screen: Activity): UserInput[] {
-        return screen._keys.relevant(voxmate.input.keys());
+        return screen._keys.relevant(voxmate.input.keys(), this._seenUpTo);
     }
 
     strikeWhatChoosesUnheard(screen: Activity) {
@@ -518,6 +522,7 @@ export class Orchestrator {
 
     read(ui: UserInput) {
         voxmate.input.read(ui.sequence);
+        this.getTopActivity()?._keys.hasTaken();
         this._lastReadAt = Date.now();
         this._lastUserInput = ui;
         this._lastUserInputSequence = ui.sequence;
@@ -545,7 +550,7 @@ export class Orchestrator {
 
     takeWhatCutALineShort(cutBy: UserInput): UserInput | null {
         const top = this.getTopActivity();
-        const ui = top?._keys.relevant(voxmate.input.keys(), cutBy)[0];
+        const ui = top?._keys.relevant(voxmate.input.keys(), this._seenUpTo, cutBy)[0];
         if (!ui)
             return null;
         this.read(ui);
@@ -554,7 +559,7 @@ export class Orchestrator {
 
     private strikeWhatWaitedTooLong() {
         const latest = Date.now() - LONGEST_WAIT_OF_LETTERS_MS;
-        const old = lastOf(voxmate.input.keys().filter(ui => Math.max(ui.origin, this._lastReadAt) < latest));
+        const old = lastOf(voxmate.input.keys().filter(ui => ui.sequence <= this._seenUpTo && Math.max(ui.origin, this._lastReadAt) < latest));
         if (old)
             this.read(old);
     }

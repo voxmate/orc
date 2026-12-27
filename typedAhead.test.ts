@@ -163,3 +163,17 @@ test("letters that waited a long time do not get into a field that opens by itse
     await make(letter("b"));
     expect(heard).toEqual(["b"]);
 });
+
+test("a key that comes while a screen waits for one counts, however old it is by the voxlet's clock", async () => {
+    await openAfter(Question);
+    phone.keys.give(phone.keys.make({...swipe(Gesture.Right), origin: Date.now() - 60_000}));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(heard).toEqual(["Right"]);
+});
+
+test("of two quick swipes that come together, a menu uses both", async () => {
+    await openAfter(Menu);
+    phone.keys.add(phone.keys.make(swipe(Gesture.Down)));
+    await make(swipe(Gesture.Down));
+    expect(phone.spoken.slice(-1)).toEqual(["Third"]);
+});
