@@ -1149,6 +1149,7 @@ export abstract class Activity<T = any> {
 
     protected async wrapAny<T>(promise: Promise<T>, hold: boolean = true): Promise<T> {
 
+        Promise.resolve(promise).catch(() => undefined);
         await this.haltIfEnded();
 
         let release: DeregisterFunction | null = null;
