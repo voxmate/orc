@@ -117,7 +117,7 @@ export class InputChannel {
 
     relevant(keys: UserInput[], seenUpTo: number = Infinity, cutBy?: UserInput): UserInput[] {
         const isNew = (ui: UserInput) => ui.sequence > seenUpTo || ui.sequence === cutBy?.sequence;
-        const due = keys.filter((ui, i) => (isNew(ui) || this.isFresh(ui, keys.slice(0, i))) && !this.wasChosenElsewhere(ui));
+        const due = keys.filter((ui, i) => (isNew(ui) || this.isFresh(ui, keys.slice(0, i), keys.slice(i + 1))) && !this.wasChosenElsewhere(ui));
         return due.filter((ui, i) => isNew(ui) || !this.isSuperseded(ui, due.slice(i + 1)));
     }
 
@@ -162,8 +162,9 @@ export class InputChannel {
         return !(isMove(ui) && later.some(isTyped));
     }
 
-    private isFresh(ui: UserInput, before: UserInput[]): boolean {
-        if (this.takesText && (this.openedAt === null || isTyped(ui) || isMove(ui) || before.some(isTyped)))
+    private isFresh(ui: UserInput, before: UserInput[], after: UserInput[]): boolean {
+        const isAmongLetters = before.some(isTyped) || this.lastTakenAt > 0 && after.some(isTyped);
+        if (this.takesText && (this.openedAt === null || isTyped(ui) || isMove(ui) || isAmongLetters))
             return true;
         const waitedSince = isTyped(ui) ? Math.max(ui.origin, this.openedAt ?? Date.now())
             : this.takesText ? Math.max(ui.origin, this.lastTakenAt, this.openedAt ?? 0) : ui.origin;

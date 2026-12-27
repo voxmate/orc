@@ -269,6 +269,17 @@ describe("letters typed before the activity opened", () => {
         expect(ch.takeQueued()).toBeNull();
     });
 
+    test("keep a tap that comes between them, however long the ones before it took", () => {
+        const ch = new Screen(true);
+        ch.open();
+        const keys = [mk(1, "keyPress"), swipe(2, Gesture.DoubleTap), mk(3, "keyPress")];
+        keys.forEach(ui => ch.input(ui));
+        expect(ch.takeQueued()).toBe(keys[0]);
+        vi.advanceTimersByTime(60 * INPUT_REPLAY_TTL_MS);
+
+        expect(drain(ch)).toEqual(keys.slice(1));
+    });
+
     test("and a tap wait until it opens where text is typed, and the tap goes stale only after that", () => {
         const ch = new Screen(true);
         const taps = [1, 2].map(sequence => swipe(sequence, Gesture.DoubleTap));
