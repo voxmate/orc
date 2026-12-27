@@ -443,7 +443,13 @@ export class Orchestrator {
         return false;
     }
 
+    trace(what: string) {
+        const keys = voxmate.input.keys().map(ui => ui.sequence).join(",");
+        console.log(`TRACE ${what} | waiting ${keys} seenUpTo ${this._seenUpTo} shown ${this._latestShown} handedOn ${this._handedOn?.sequence}@${this._handedOn?.at} now ${Date.now()} line ${!!this._cutLine} top ${this.getTopActivity()?.constructor.name} busy ${this.getTopActivity()?._keys.isBusy}`);
+    }
+
     readNewKeys() {
+        this.trace("pass");
         this.showNewKeys();
         this.readOn(true);
         const top = this.getTopActivity();
@@ -451,6 +457,7 @@ export class Orchestrator {
             return;
         const cutsShort = this.newKeyThatCutsALineShort();
         this._seenUpTo = this._latestShown;
+        this.trace(`pass is over, cuts ${cutsShort?.sequence}`);
         if (cutsShort)
             this._cutLine?.(cutsShort);
     }
@@ -486,6 +493,7 @@ export class Orchestrator {
         };
         playing.catch(() => undefined);
         this._cutLine = cutLine;
+        this.trace("a line begins");
         const handedOn = this.newKeyThatCutsALineShort();
         if (handedOn && handedOn.sequence <= this._latestShown)
             cutLine(handedOn);
@@ -528,6 +536,7 @@ export class Orchestrator {
             ?? (isAtRest ? this.wayOutThatWaitedTooLong(keys) : null);
         if (!wanted)
             return false;
+        this.trace(`hands ${wanted.ui.sequence} to ${top.constructor.name}, final ${wanted.isFinal}`);
         this.read(wanted.ui);
         if (wanted.isFinal)
             this._usedForGood.add(wanted.ui.sequence);
@@ -587,6 +596,7 @@ export class Orchestrator {
     }
 
     handOn(ui: UserInput) {
+        this.trace(`hands on ${ui.sequence}`);
         if (this._handedOn?.sequence !== ui.sequence)
             this._handedOn = {sequence: ui.sequence, at: Date.now()};
         this.putBack(ui);
@@ -626,7 +636,9 @@ export class Orchestrator {
     async useWhatCutALineShort(cutBy: UserInput | null | undefined): Promise<UserInput | null> {
         if (!cutBy)
             return null;
+        this.trace(`was cut by ${cutBy.sequence}`);
         const taken = this.takeWhatCutALineShort(cutBy);
+        this.trace(`took ${taken?.sequence}`);
         await this.handleSpecialUserInput(taken);
         return taken ?? (this._usedForGood.has(cutBy.sequence) ? cutBy : null);
     }
@@ -1811,6 +1823,7 @@ export abstract class Activity<T = any> {
         this.orchestrator.strikeWhatChoosesUnheard(this);
         const waiting = this.orchestrator.waitingFor(this);
         const ui = this._keys.takesText ? waiting.slice(0, 1).find(isWanted) : waiting.find(isWanted);
+        this.orchestrator.trace(`${this.constructor.name} takes what waits: ${ui?.sequence}, relevant ${waiting.map(ui => ui.sequence).join(",")}`);
         if (!ui)
             return null;
         this.orchestrator.read(ui);
