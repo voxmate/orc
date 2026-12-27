@@ -2,6 +2,7 @@ import type {UserInput} from "@voxmate/voxmate";
 
 type Entry = {ui: UserInput, isRead: boolean};
 
+const A_TURN_OF_THE_ENGINE = 40;
 const isTyped = (ui: UserInput | undefined) => ui?.kind === "keyPress";
 
 export class FakeKeys {
@@ -14,11 +15,14 @@ export class FakeKeys {
 
     readonly calls = {
         keys: () => this.isAway ? [] : this.unread,
-        read: (sequence: number) => this.entries.forEach(entry => entry.isRead ||= entry.ui.sequence <= sequence),
+        read: (sequence: number) => {
+            this.entries.forEach(entry => entry.isRead ||= entry.ui.sequence <= sequence);
+            void this.tellSoon();
+        },
         putBack: (sequence: number) => {
             const entry = this.entries.find(entry => entry.ui.sequence === sequence);
             if (entry) entry.isRead = false;
-            queueMicrotask(() => this.tell());
+            void this.tellSoon();
         },
         onKey: (listener: () => void) => {
             this.listeners.push(listener);
@@ -44,6 +48,12 @@ export class FakeKeys {
         this.entries.push({ui, isRead: false});
         this.entries.sort((one, other) => one.ui.sequence - other.ui.sequence);
         return ui;
+    }
+
+    private async tellSoon() {
+        for (let turns = 0; turns < A_TURN_OF_THE_ENGINE; ++turns)
+            await Promise.resolve();
+        this.tell();
     }
 
     tell() {

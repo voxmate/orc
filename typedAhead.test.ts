@@ -3,7 +3,7 @@ import {afterEach, beforeEach, expect, test, vi} from "vitest";
 const phone = await vi.hoisted(async () => {
     const {FakeKeys} = await import("./fakeKeys");
     const none = () => undefined;
-    const phone = {keys: new FakeKeys(), spoken: [] as string[], ticks: 0};
+    const phone = {keys: new FakeKeys(), spoken: [] as string[], ticks: 0, isSlow: false};
     (globalThis as Record<string, unknown>)["localStorage"] = {getItem: () => "9", setItem: none};
     (globalThis as Record<string, unknown>)["voxmate"] = {
         environment: {info: () => ({device: {platform: "simulator"}, features: ["beta-update-6"]})},
@@ -24,7 +24,10 @@ const phone = await vi.hoisted(async () => {
             },
             say: (text: any) => {
                 phone.spoken.push(typeof text === "string" ? text : text.text);
-                return Object.assign(Promise.resolve({interrupted: false}), {cancel: none});
+                if (!phone.isSlow) return Object.assign(Promise.resolve({interrupted: false}), {cancel: none});
+                let cancel = none as () => void;
+                const line = new Promise((_, reject) => cancel = () => reject("cancelled"));
+                return Object.assign(line, {cancel});
             }
         },
         task: {hold: () => none, delay: (ms: number) => Object.assign(new Promise(resolve => setTimeout(resolve, ms)), {cancel: none})}
@@ -32,7 +35,7 @@ const phone = await vi.hoisted(async () => {
     return phone;
 });
 
-import {Gesture, type UserInput} from "@voxmate/voxmate";
+import {Gesture, type UserInput, VoiceInputMode} from "@voxmate/voxmate";
 import {Activity, Orchestrator} from "./orc";
 import {RollActivity} from "./RollActivity";
 
@@ -112,6 +115,7 @@ beforeEach(() => {
     heard = [];
     phone.spoken.length = 0;
     phone.ticks = 0;
+    phone.isSlow = false;
 });
 
 afterEach(async () => {
@@ -176,4 +180,81 @@ test("of two quick swipes that come together, a menu uses both", async () => {
     phone.keys.add(phone.keys.make(swipe(Gesture.Down)));
     await make(swipe(Gesture.Down));
     expect(phone.spoken.slice(-1)).toEqual(["Third"]);
+});
+
+test("a key that comes in the moment in which a line begins cuts it short, although the phone hasn't noticed", async () => {
+    phone.isSlow = true;
+    await openAfter(class extends Activity<void> {
+        protected override async run(): Promise<void> {
+            heard.push(nameOf((await this.sayInfo("A long line"))!));
+        }
+    });
+    expect(heard).toEqual([]);
+
+    await make(swipe(Gesture.Down));
+    expect(heard).toEqual(["Down"]);
+});
+
+test("what was typed before a screen opened doesn't cut its first line short, and waits for the next screen", async () => {
+    phone.isSlow = true;
+    await openAfter(class extends Activity<void> {
+        protected override async run(): Promise<void> {
+            await this.sayInfo("Welcome");
+            heard.push("cut");
+        }
+    }, letter("a"));
+    expect(heard).toEqual([]);
+    expect(phone.keys.unread.map(nameOf)).toEqual(["a"]);
+});
+
+test("a command that comes right behind a swipe is for the screen that the swipe opens", async () => {
+    class Room extends Activity<void> {
+        constructor() {
+            super({voiceInputMode: VoiceInputMode.CommandInput});
+        }
+
+        protected override async init() {
+            await this.delay(500);
+        }
+
+        override async onVoiceCommand(transcript: string) {
+            heard.push(`the room heard ${transcript}`);
+        }
+
+        protected override async run(): Promise<void> {
+            await this.get();
+        }
+    }
+
+    await openAfter(class extends Activity<void> {
+        constructor() {
+            super({voiceInputMode: VoiceInputMode.CommandInput});
+        }
+
+        override async onVoiceCommand(transcript: string) {
+            heard.push(`the list heard ${transcript}`);
+        }
+
+        protected override async run(): Promise<void> {
+            await this.get();
+            await this.exec(new Room());
+        }
+    });
+    phone.keys.add(phone.keys.make(swipe(Gesture.Right)));
+    await make({kind: "command", transcript: "hello"});
+    expect(heard).toEqual(["the room heard hello"]);
+});
+
+test("a key that a line hands on counts, however old it is by the voxlet's clock", async () => {
+    phone.isSlow = true;
+    await openAfter(class extends Activity<void> {
+        protected override async run(): Promise<void> {
+            await this.sayInfo("No more messages", {forwardInterrupt: true});
+            phone.isSlow = false;
+            heard.push(nameOf(this.takeWaitingMove()!));
+        }
+    });
+    phone.keys.give(phone.keys.make({...swipe(Gesture.Down), origin: Date.now() - 60_000}));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(heard).toEqual(["Down"]);
 });

@@ -125,6 +125,14 @@ export class InputChannel {
         return lastOf(this.claims)?.isMet === false;
     }
 
+    get isBusy(): boolean {
+        return lastOf(this.claims)?.isMet === true;
+    }
+
+    mayCutALine(ui: UserInput): boolean {
+        return this.takesText || ui.sequence > this.choicesCountAfter;
+    }
+
     lastChoiceBehindLetters(keys: UserInput[]): UserInput | null {
         const firstLetter = keys.findIndex(isTyped);
         if (this.takesText || firstLetter < 0)

@@ -306,6 +306,8 @@ export class Orchestrator {
     private _lastReadAt = 0;
     private _skips: number | null = null;
     private readonly _usedForGood = new Set<number>();
+    private _speaksOnOver: Gesture[] = [];
+    private _cutLine: ((by: UserInput) => void) | null = null;
 
     private _voxmateSettings: IVoxmateSettings | undefined = undefined;
     private _voxletSettings: any = undefined;
@@ -443,7 +445,34 @@ export class Orchestrator {
     readNewKeys() {
         this.showNewKeys();
         this.readOn(true);
+        const top = this.getTopActivity();
+        if (top?._keys.isBusy)
+            return;
+        const cutsShort = voxmate.input.keys().find(ui => ui.sequence > this._seenUpTo && this.cutsALineShort(ui) && !!top?._keys.mayCutALine(ui));
         this._seenUpTo = this._latestShown;
+        if (cutsShort)
+            this._cutLine?.(cutsShort);
+    }
+
+    private cutsALineShort(ui: UserInput): boolean {
+        return ui.kind === "keyPress" || ui.kind === "object"
+            || ui.kind === "gesture" && ![Gesture.Poke, ...OWN_GESTURES, ...this._speaksOnOver].includes(ui.gesture);
+    }
+
+    async playUntilCut(line: IVoxmatePromise<IAudioResult>, playing: Promise<IAudioResult>): Promise<IAudioResult> {
+        const cut = new ControllablePromise<IAudioResult>();
+        const cutLine = (by: UserInput) => {
+            cut.resolve({playedToCompletion: false, interrupted: true, interruptionInput: by} as IAudioResult);
+            line.cancel();
+        };
+        playing.catch(() => undefined);
+        this._cutLine = cutLine;
+        try {
+            return await Promise.race([playing, cut]);
+        } finally {
+            if (this._cutLine === cutLine)
+                this._cutLine = null;
+        }
     }
 
     private showNewKeys() {
@@ -460,7 +489,7 @@ export class Orchestrator {
         this._isReading = true;
         try {
             let top = this.getTopActivity();
-            while (top && this.readNextFor(top, isAtRest))
+            while (top && !top._keys.isBusy && this.readNextFor(top, isAtRest))
                 top = this.getTopActivity();
         } finally {
             this._isReading = false;
@@ -529,8 +558,10 @@ export class Orchestrator {
     }
 
     putBack(ui: UserInput) {
-        if (!this._usedForGood.has(ui.sequence))
-            voxmate.input.putBack(ui.sequence);
+        if (this._usedForGood.has(ui.sequence))
+            return;
+        this._seenUpTo = Math.min(this._seenUpTo, ui.sequence - 1);
+        voxmate.input.putBack(ui.sequence);
     }
 
     skipWith(ui: UserInput) {
@@ -636,9 +667,11 @@ export class Orchestrator {
 
     async speakingOnOver<T>(gestures: Gesture[], speak: () => Promise<T>): Promise<T> {
         voxmate.input.setGestureScopingIntent([...OWN_GESTURES, ...gestures]);
+        this._speaksOnOver = gestures;
         try {
             return await speak();
         } finally {
+            this._speaksOnOver = [];
             voxmate.input.setGestureScopingIntent(OWN_GESTURES);
         }
     }
@@ -1575,7 +1608,8 @@ export abstract class Activity<T = any> {
         let retry = true;
         while (speech == null && retry) {
             try {
-                speech = await this.wrap(voxmate.audio.say(await text, qualifiedOptions));
+                const line = voxmate.audio.say(await text, qualifiedOptions);
+                speech = qualifiedOptions?.channel ? await this.wrap(line) : await this.orchestrator.playUntilCut(line, this.wrap(line));
             } catch (e) {
                 if (this.isFlowControl(e))
                     throw e;
