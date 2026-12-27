@@ -160,8 +160,6 @@ class TopActivityOrchestrator extends Orchestrator {
     }
 }
 
-let voxlet: RichActivity<void> | null = null;
-
 const EVERYTHING_READ_MS = 20_000;
 const FIELDS = ["Code", "Again", "Last"];
 
@@ -226,13 +224,12 @@ async function finishSlowly(isLastFieldEmpty: boolean) {
 
 async function fillIn(keys: string[], order: number[], waitsAfter: (key: number) => boolean, field: object): Promise<string> {
     let answers: Record<string, unknown> | null | undefined;
-    voxlet = new class extends RichActivity<void> {
+    void new TopActivityOrchestrator().start(class extends RichActivity<void> {
         protected override async run(): Promise<void> {
             const fields = Object.fromEntries(FIELDS.map(name => [name, {type: "text" as const, name, require: "yes" as const, ...field}]));
             answers = await this.fillForm({prompt: "Your code", fields}) ?? null;
         }
-    }();
-    void new TopActivityOrchestrator().start(voxlet).catch(() => undefined);
+    }).catch(() => undefined);
     await pass(waitsAfter(0) ? EVERYTHING_READ_MS : 10);
 
     try {
@@ -253,9 +250,15 @@ async function fillIn(keys: string[], order: number[], waitsAfter: (key: number)
 
 async function leave() {
     for (let tries = 0; Orchestrator.global; ++tries) {
-        if (tries > 100) throw new Error(`the form never closes, heard ${hoisted.spoken.slice(-3).join(" | ")}`);
-        voxlet?.end();
-        await pass(100);
+        if (tries > 20) throw new Error(`the form never closes, heard ${hoisted.spoken.slice(-3).join(" | ")}`);
+        if (hoisted.request && !hoisted.field) await openTheField();
+        else if (hoisted.field?.sentWith === null) await press(DOUBLE_TAP);
+        else if (hoisted.field) await closeTheField();
+        else if (hoisted.spoken.at(-1) !== "No") await press(LEFT, true);
+        else {
+            await press(DOWN, true);
+            await press(RIGHT, true);
+        }
     }
     hoisted.reset();
 }
