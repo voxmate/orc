@@ -186,3 +186,51 @@ test("swipes made while a field closed all count, and the place before them isn'
 
     expect(hoisted.spoken).toEqual(["Third"]);
 });
+
+class SaysNothing extends RollActivity<void> {
+    protected override async run(): Promise<void> {
+        await this.sayInfo("Opening");
+        await this.goto("somewhere");
+        while (this.isActive) {
+            const ui = await this.get();
+            await this.sayInfo(ui.kind === "gesture" && ui.gesture === Gesture.Poke ? "Here" : "Something else");
+        }
+    }
+}
+
+async function closeWithASign(arrivesAfterMs: number) {
+    const sign = hoisted.swipe(Gesture.Poke);
+    hoisted.spoken.length = 0;
+    hoisted.closeField([]);
+    await vi.advanceTimersByTimeAsync(arrivesAfterMs);
+    hoisted.keys.give(sign);
+    await vi.advanceTimersByTimeAsync(500);
+    return [...hoisted.spoken];
+}
+
+test.each([0, 1, 50, 300])("a list reads itself once after a field, also if the sign arrives %i ms later", async arrivesAfterMs => {
+    hoisted.lengthOfALine = 100;
+    await open(Fields);
+    await swipe(Gesture.Right);
+
+    expect(await closeWithASign(arrivesAfterMs)).toEqual(["First"]);
+});
+
+test("a screen that says nothing by itself still gets the sign", async () => {
+    hoisted.lengthOfALine = 100;
+    await open(SaysNothing);
+
+    expect(await closeWithASign(50)).toEqual(["Here"]);
+});
+
+test("a sign for something that it didn't open makes a list read itself again", async () => {
+    hoisted.lengthOfALine = 100;
+    await open(Fields);
+    await swipe(Gesture.Right);
+    await closeWithASign(50);
+    hoisted.spoken.length = 0;
+    hoisted.keys.give(hoisted.swipe(Gesture.Poke));
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(hoisted.spoken).toEqual(["First"]);
+});

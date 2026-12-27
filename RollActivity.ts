@@ -567,7 +567,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
     protected async goto(ident: string, payload?: any, version?: number): Promise<any | undefined> {
 
         try {
-            const data = await this.wrap(voxmate.system.goto(ident, payload, version));
+            const data = await this.wrap(voxmate.system.goto(ident, payload, version)).finally(() => this.orchestrator.comesBack());
             if (data.code === 0)
                 return data.data ?? {};
         } catch (e) {

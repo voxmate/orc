@@ -312,6 +312,8 @@ export class Orchestrator {
     private readonly _usedForGood = new Set<KeyNumber>();
     private _speaksOnOver: Gesture[] = [];
     private _cutLine: ((by: UserInput) => void) | null = null;
+    private _cameBackAt = 0;
+    private _spokeAt = 0;
 
     private _voxmateSettings: IVoxmateSettings | undefined = undefined;
     private _voxletSettings: any = undefined;
@@ -493,6 +495,7 @@ export class Orchestrator {
         };
         playing.catch(() => undefined);
         this._cutLine = cutLine;
+        this._spokeAt = Date.now();
         const handedOn = this.newKeyThatCutsALineShort();
         if (handedOn && handedOn.sequence <= this._latestShown)
             cutLine(handedOn);
@@ -502,6 +505,15 @@ export class Orchestrator {
             if (this._cutLine === cutLine)
                 this._cutLine = null;
         }
+    }
+
+    comesBack() {
+        this._cameBackAt = Date.now();
+    }
+
+    private get waitingKeys(): UserInput[] {
+        const readsItself = this._spokeAt >= this._cameBackAt;
+        return voxmate.input.keys().filter(ui => !isPoke(ui) || !readsItself || ui.origin > this._cameBackAt);
     }
 
     private showNewKeys() {
@@ -530,7 +542,7 @@ export class Orchestrator {
         const {isAsking} = top._keys;
         if (isAsking)
             this.strikeWhatChoosesUnheard(top);
-        const keys = voxmate.input.keys();
+        const keys = this.waitingKeys;
         const wanted = top._keys.wants(keys, this.whatIsNewIn(keys), ui => isAtRest || isAsking ? this.wantedByEveryScreen(ui) : null)
             ?? (isAtRest ? this.wayOutThatWaitedTooLong(keys) : null);
         if (!wanted)
@@ -567,7 +579,7 @@ export class Orchestrator {
     }
 
     waitingFor(screen: Activity): UserInput[] {
-        const keys = voxmate.input.keys();
+        const keys = this.waitingKeys;
         return screen._keys.relevant(keys, this.whatIsNewIn(keys));
     }
 
@@ -625,7 +637,7 @@ export class Orchestrator {
 
     takeWhatCutALineShort(cutBy: UserInput): UserInput | null {
         const top = this.getTopActivity();
-        const keys = voxmate.input.keys();
+        const keys = this.waitingKeys;
         const ui = top?._keys.relevant(keys, this.whatIsNewIn(keys), cutBy)[0];
         if (!ui)
             return null;

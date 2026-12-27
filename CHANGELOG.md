@@ -21,6 +21,7 @@
 
 - Two swipes to the left in a row leave a rolodex that runs with `runBlockingLeft`, also if a key for another voxlet came in between.
 - Somebody who knows a form can type and swipe through it without waiting for anything. Every letter arrives in its field, in the right order.
+- A screen that opened another voxlet itself, such as the text field, reads itself once when that one closes. It sometimes did so twice.
 - `confirm` accepts a yes only after the question was read to its end. If a hasty yes does no harm, pass `{canAnswerAtOnce: true}`.
 - A tap or a swipe right that was made before a screen opened chooses nothing in it.
 
