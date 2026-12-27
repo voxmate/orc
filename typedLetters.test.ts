@@ -38,7 +38,7 @@ const hoisted = vi.hoisted(() => {
     return engine;
 });
 
-import {Gesture} from "@voxmate/voxmate";
+import {Gesture, type UserInput} from "@voxmate/voxmate";
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {Activity, Orchestrator} from "./orc";
 import {flushMicrotasks} from "./testHelpers";
@@ -282,6 +282,35 @@ test("somebody who is already typing gets no hint", async () => {
 
     expect(said).not.toHaveBeenCalled();
     expect(typed).toBe("ab");
+});
+
+test("somebody who has already sent a field gets no hint, and the tap counts", async () => {
+    const said = vi.fn(hoisted.say);
+    hoisted.say = said;
+    let taken: unknown;
+    const tap = {kind: "gesture", gesture: Gesture.DoubleTap, source: 0, isInterrupt: false, sequence: ++hoisted.lastSequence, origin: Date.now()};
+    await open(class extends Activity<void> {
+        protected override async run(): Promise<void> {
+            const field = new class extends Activity<void> {
+                constructor() {
+                    super({takesText: true});
+                }
+
+                override async hint() {
+                    return "Type something";
+                }
+
+                protected override async run(): Promise<void> {
+                    taken = await this.get();
+                }
+            };
+            field.input(tap as UserInput);
+            await this.exec(field);
+        }
+    });
+
+    expect(said).not.toHaveBeenCalled();
+    expect(taken).toMatchObject({gesture: Gesture.DoubleTap});
 });
 
 test("the next letter brings back one that the engine never returned", async () => {

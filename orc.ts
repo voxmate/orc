@@ -2166,7 +2166,7 @@ export abstract class Activity<T = any> {
                 this.setInterrupt(ui);
 
             // If help shown more than 3 times, do not show help
-            if (!this.isSubordinate && !this._inputs.holdsLetters) {
+            if (!this.isSubordinate && !this._inputs.holdsWhatWasTypedAhead) {
                 const key = "___voxmate_hint_for_" + this.constructor.name;
                 await this.repeatAtMost(key, async () => {
                     await this.invokeHint();

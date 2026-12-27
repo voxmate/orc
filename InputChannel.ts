@@ -91,8 +91,8 @@ export class InputChannel {
         this.queued = [...others, ui].sort((one, other) => one.sequence - other.sequence);
     }
 
-    get holdsLetters(): boolean {
-        return this.queued.some(ui => isTyped(ui) && this.isFresh(ui));
+    get holdsWhatWasTypedAhead(): boolean {
+        return this.queued.some(ui => (isTyped(ui) || this.takesText) && this.isFresh(ui));
     }
 
     open() {
