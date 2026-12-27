@@ -198,6 +198,23 @@ describe("letters typed before the activity opened", () => {
         expect(drain(ch)).toEqual(inputs);
     });
 
+    test("keep a tap that comes after them, until nobody has taken anything for a while", () => {
+        const ch = new InputChannel();
+        ch.keepLetters();
+        ch.open();
+        const [letter, tap] = [mk(1, "keyPress"), swipe(2, Gesture.DoubleTap)];
+        ch.input(letter);
+        ch.input(tap);
+        vi.advanceTimersByTime(60 * INPUT_REPLAY_TTL_MS);
+        expect(ch.takeQueued()).toBe(letter);
+        vi.advanceTimersByTime(INPUT_REPLAY_TTL_MS - 1);
+        expect(ch.takeQueued()).toBe(tap);
+
+        ch.input(swipe(3, Gesture.DoubleTap));
+        vi.advanceTimersByTime(INPUT_REPLAY_TTL_MS);
+        expect(ch.takeQueued()).toBeNull();
+    });
+
     test("wait until it opens, and go stale only after that", async () => {
         vi.setSystemTime(0);
         const ch = new InputChannel();

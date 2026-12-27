@@ -52,6 +52,7 @@ export class InputChannel {
     private carried: UserInput | null = null;
     private openedAt: number | null = null;
     private takesText = false;
+    private lastTakenAt = 0;
 
     private taps: InputTap[] = [];
     private observers: ((ui: UserInput) => void)[] = [];
@@ -73,8 +74,10 @@ export class InputChannel {
         }
 
         const newest = this.claims[this.claims.length - 1];
-        if (newest && newest.offer(ui))
+        if (newest && newest.offer(ui)) {
+            this.lastTakenAt = Date.now();
             return true;
+        }
 
         this.queue(ui);
         return true;
@@ -203,17 +206,25 @@ export class InputChannel {
 
     takeQueued(): UserInput | null {
         this.dropOutdated();
-        return this.queued.shift() ?? null;
+        const next = this.queued.shift() ?? null;
+        if (next)
+            this.lastTakenAt = Date.now();
+        return next;
     }
 
     private dropOutdated() {
         this.queued = withoutSuperseded(this.queued.filter(queued => this.isFresh(queued)), this.takesText);
     }
 
+    private followsALetter(ui: UserInput): boolean {
+        return this.queued.some(queued => isTyped(queued) && queued.sequence < ui.sequence);
+    }
+
     private isFresh(ui: UserInput): boolean {
-        if (this.takesText && (isTyped(ui) || isMove(ui)))
+        if (this.takesText && (isTyped(ui) || isMove(ui) || this.followsALetter(ui)))
             return true;
-        const waitedSince = isTyped(ui) ? Math.max(ui.origin, this.openedAt ?? Date.now()) : ui.origin;
+        const waitedSince = isTyped(ui) ? Math.max(ui.origin, this.openedAt ?? Date.now())
+            : this.takesText ? Math.max(ui.origin, this.lastTakenAt) : ui.origin;
         return Date.now() - waitedSince < INPUT_REPLAY_TTL_MS;
     }
 
