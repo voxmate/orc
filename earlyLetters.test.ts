@@ -191,6 +191,32 @@ for (const [name, field] of Object.entries(FIELDS)) {
             expect(received()).toEqual([{ident, text: "4"}]);
         });
 
+        test.each(LINES)("loses no key that arrives long after a later one has cut '%s' short", async line => {
+            await open(field);
+            while (hoisted.spoken.at(-1) !== line)
+                await vi.advanceTimersByTimeAsync(100);
+            const [first, second] = [..."47"].map(hoisted.press);
+            const playing = hoisted.playing;
+            hoisted.playing = null;
+            playing.resolve({interrupted: true, interruptionInput: {...second, isInterrupt: true}});
+            await vi.advanceTimersByTimeAsync(1_000);
+
+            hoisted.slipIn(first);
+            hoisted.slipIn({...second, isInterrupt: true});
+            await vi.advanceTimersByTimeAsync(LINES.length * LINE_MS);
+            expect(received()).toEqual([{ident, text: "47"}]);
+        });
+
+        test("goes on when the key that cut a line short never arrives", async () => {
+            await open(field);
+            const playing = hoisted.playing;
+            hoisted.playing = null;
+            playing.resolve({interrupted: true, interruptionInput: {...hoisted.press("4"), isInterrupt: true}});
+            await vi.advanceTimersByTimeAsync(LINES.length * LINE_MS + 1_000);
+            expect(hoisted.opened).toEqual([]);
+            expect(hoisted.spoken).toEqual(LINES);
+        });
+
         test("can type before the form has opened", async () => {
             await open(field, 1_000);
             await type("4711");

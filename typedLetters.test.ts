@@ -38,6 +38,7 @@ const hoisted = vi.hoisted(() => {
     return engine;
 });
 
+import {Gesture} from "@voxmate/voxmate";
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {Activity, Orchestrator} from "./orc";
 import {flushMicrotasks} from "./testHelpers";
@@ -178,6 +179,30 @@ test("a letter that interrupts a sentence does not overtake those still on their
     }
     await bringBack();
     expect(typed).toBe("abc");
+});
+
+test.each([["soon", 0], ["late", 1_000]])("a swipe that interrupts a sentence does not overtake a letter that arrives %s", async (_, delayMs) => {
+    vi.useFakeTimers();
+    const heard: string[] = [];
+    const hear = (ui: any) => ui && heard.push(ui.kind === "keyPress" ? ui.char : "swipe");
+    await open(class extends Activity<void> {
+        protected override async run(): Promise<void> {
+            hear(await this.sayInfo("Field"));
+            while (this.isActive)
+                hear(await this.get());
+        }
+    });
+    const letter = hoisted.press("a");
+    const swipe = {...hoisted.press(""), kind: "gesture", gesture: Gesture.Down};
+    cutShort(swipe);
+    await vi.advanceTimersByTimeAsync(delayMs);
+    expect(heard).toEqual([]);
+
+    hoisted.deliver(letter);
+    hoisted.deliver({...swipe, isInterrupt: true});
+    await settle();
+    expect(heard).toEqual(["a", "swipe"]);
+    vi.useRealTimers();
 });
 
 test("what was typed before another voxlet opened never lands in the next field", async () => {

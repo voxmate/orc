@@ -307,6 +307,7 @@ export class Orchestrator {
     private _inFrontAgainAt = 0;
     private _ownInputsFrom = Infinity;
     private _handedOverUpTo = NO_INPUT_YET;
+    private readonly _takeTheirPlaceWhenTheyArrive = new Set<number>();
     private _arrival = new ControllablePromise<void>();
 
     private _voxmateSettings: IVoxmateSettings | undefined = undefined;
@@ -450,6 +451,9 @@ export class Orchestrator {
 
     async input(ui: UserInput) {
 
+        if (this._takeTheirPlaceWhenTheyArrive.delete(ui.sequence))
+            ui = {...ui, isInterrupt: false};
+
         if (!ui.isInterrupt)
             await Promise.all(this.inputsDueAt(ui).filter(due => !this.isFromBefore(due)).map(due => this.route(due)));
 
@@ -471,6 +475,14 @@ export class Orchestrator {
             return false;
         await this.everythingBefore({sequence: Math.max(...this._returnsAs)});
         return true;
+    }
+
+    async mayBeTakenFromALine(ui: UserInput): Promise<boolean> {
+        await this.everythingBefore(ui);
+        if (this._latestArrival >= ui.sequence)
+            return true;
+        this._takeTheirPlaceWhenTheyArrive.add(ui.sequence);
+        return false;
     }
 
     async everythingBefore(interruption: Pick<UserInput, "sequence">) {
@@ -1557,8 +1569,10 @@ export abstract class Activity<T = any> {
         if (speech && speech.interrupted) {
 
             const interruption = speech.interruptionInput;
-            if (interruption?.kind === "keyPress")
-                await this.orchestrator.everythingBefore(interruption);
+            if (interruption && !await this.orchestrator.mayBeTakenFromALine(interruption)) {
+                await this.haltIfEnded();
+                return null;
+            }
 
             await this.orchestrator.handleSpecialUserInput(interruption);
             await this.haltIfEnded();
