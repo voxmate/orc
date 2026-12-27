@@ -303,7 +303,7 @@ export class Orchestrator {
     private _lookAgain: DeregisterFunction | null = null;
     private _latestShown = NO_KEY_YET;
     private _seenUpTo = NO_KEY_YET;
-    private _returned: {sequence: number, at: number} | null = null;
+    private _handedOn: {sequence: number, at: number} | null = null;
     private _lastReadAt = 0;
     private _skips: number | null = null;
     private readonly _usedForGood = new Set<number>();
@@ -450,22 +450,20 @@ export class Orchestrator {
         if (top?._keys.isBusy)
             return;
         const cutsShort = this.newKeyThatCutsALineShort();
-        const returned = this.returnedJustNow();
-        this._seenUpTo = returned ? returned.sequence - 1 : this._latestShown;
+        this._seenUpTo = this._latestShown;
         if (cutsShort)
             this._cutLine?.(cutsShort);
     }
 
-    private returnedJustNow(): UserInput | undefined {
-        const returned = this._returned;
-        if (!returned || Date.now() - returned.at >= INPUT_REPLAY_TTL_MS)
-            return undefined;
-        return voxmate.input.keys().find(ui => ui.sequence === returned.sequence);
+    private get notNewUpTo(): number {
+        const {sequence, at} = this._handedOn ?? {sequence: NO_KEY_YET, at: 0};
+        const isStillNew = Date.now() - at < INPUT_REPLAY_TTL_MS && voxmate.input.keys().some(ui => ui.sequence === sequence);
+        return isStillNew ? Math.min(this._seenUpTo, sequence - 1) : this._seenUpTo;
     }
 
     private newKeyThatCutsALineShort(): UserInput | undefined {
         const keys = this.getTopActivity()?._keys;
-        return voxmate.input.keys().find(ui => ui.sequence > this._seenUpTo && this.cutsALineShort(ui) && !!keys?.mayCutALine(ui));
+        return voxmate.input.keys().find(ui => ui.sequence > this.notNewUpTo && this.cutsALineShort(ui) && !!keys?.mayCutALine(ui));
     }
 
     private cutsALineShort(ui: UserInput): boolean {
@@ -488,9 +486,9 @@ export class Orchestrator {
         };
         playing.catch(() => undefined);
         this._cutLine = cutLine;
-        const returned = this.newKeyThatCutsALineShort();
-        if (returned && returned.sequence <= this._latestShown)
-            cutLine(returned);
+        const handedOn = this.newKeyThatCutsALineShort();
+        if (handedOn && handedOn.sequence <= this._latestShown)
+            cutLine(handedOn);
         try {
             return await Promise.race([playing, cut]);
         } finally {
@@ -526,7 +524,7 @@ export class Orchestrator {
         if (isAsking)
             this.strikeWhatChoosesUnheard(top);
         const keys = voxmate.input.keys();
-        const wanted = top._keys.wants(keys, this._seenUpTo, ui => isAtRest || isAsking ? this.wantedByEveryScreen(ui) : null)
+        const wanted = top._keys.wants(keys, this.notNewUpTo, ui => isAtRest || isAsking ? this.wantedByEveryScreen(ui) : null)
             ?? (isAtRest ? this.wayOutThatWaitedTooLong(keys) : null);
         if (!wanted)
             return false;
@@ -562,7 +560,7 @@ export class Orchestrator {
     }
 
     waitingFor(screen: Activity): UserInput[] {
-        return screen._keys.relevant(voxmate.input.keys(), this._seenUpTo);
+        return screen._keys.relevant(voxmate.input.keys(), this.notNewUpTo);
     }
 
     strikeWhatChoosesUnheard(screen: Activity) {
@@ -585,9 +583,13 @@ export class Orchestrator {
         if (this._usedForGood.has(ui.sequence))
             return;
         this._seenUpTo = Math.min(this._seenUpTo, ui.sequence - 1);
-        if (this._returned?.sequence !== ui.sequence)
-            this._returned = {sequence: ui.sequence, at: Date.now()};
         voxmate.input.putBack(ui.sequence);
+    }
+
+    handOn(ui: UserInput) {
+        if (this._handedOn?.sequence !== ui.sequence)
+            this._handedOn = {sequence: ui.sequence, at: Date.now()};
+        this.putBack(ui);
     }
 
     skipWith(ui: UserInput) {
@@ -607,7 +609,7 @@ export class Orchestrator {
 
     takeWhatCutALineShort(cutBy: UserInput): UserInput | null {
         const top = this.getTopActivity();
-        const ui = top?._keys.relevant(voxmate.input.keys(), this._seenUpTo, cutBy)[0];
+        const ui = top?._keys.relevant(voxmate.input.keys(), this.notNewUpTo, cutBy)[0];
         if (!ui)
             return null;
         this.read(ui);
@@ -1527,7 +1529,7 @@ export abstract class Activity<T = any> {
 
     rejectUI(ui: Partial<UserInput> | undefined | null, delay: number = 0, soft: boolean = true) {
         if (ui?.sequence !== undefined)
-            this.orchestrator.putBack(ui as UserInput);
+            this.orchestrator.handOn(ui as UserInput);
         else if (ui?.kind == "gesture" && ui.gesture !== undefined)
             voxmate.input.rejectGesture(ui.gesture, delay, soft);
         else if (ui?.kind == "keyPress" && ui.char !== undefined)

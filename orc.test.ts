@@ -89,6 +89,7 @@ class DetachedActivity extends ThunkActivity {
         },
         read: (ui: UserInput) => reader.read(ui),
         putBack: (ui: UserInput) => reader.putBack(ui),
+        handOn: (ui: UserInput) => reader.handOn(ui),
         skipWith: (ui: UserInput) => reader.skipWith(ui),
         takeWhatSkips: () => reader.takeWhatSkips(),
         getContext: () => this.context ?? {activity: this.contextActivity ?? this},
