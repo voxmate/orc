@@ -132,7 +132,7 @@ export abstract class SpatialWorldActivity<T = any> extends RollActivity<T> {
     protected async remark(text: string): Promise<void> {
         const ui = await this.sayDynamicInfo(text);
         if (ui)
-            this.input(ui);
+            this.rejectUI(ui);
     }
 
     // How to get around, for the help and for a game that begins by explaining it.

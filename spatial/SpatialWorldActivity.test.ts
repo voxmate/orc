@@ -26,6 +26,7 @@ const engine = vi.hoisted(() => {
 
 import {Gesture, ICompassReading, Plane, PlaneEvent, UserInput, UserInputSource} from "@voxmate/voxmate";
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
+import {FakeKeys} from "../fakeKeys";
 import {Activity, Orchestrator} from "../orc";
 import {Rolodex} from "../rolodex";
 import {flushMicrotasks} from "../testHelpers";
@@ -190,10 +191,9 @@ class TestOrchestrator extends Orchestrator {
 class Phone {
 
     readonly spoken: string[] = [];
-    deliver: (ui: UserInput) => void = () => undefined;
+    readonly keys = new FakeKeys();
 
     private speech: ControllablePromise<any> | null = null;
-    private sequence = 0;
 
     // What it is saying at the moment.
     get saying(): string | null {
@@ -226,15 +226,10 @@ class Phone {
         return this.spoken;
     }
 
-    // A gesture during speech comes back from say(), and then once more marked as an interrupt.
     async swipe(gesture: Gesture) {
-        const isInterrupt = this.speech !== null;
-        const ui: UserInput = {
-            kind: "gesture", gesture, source: UserInputSource.Screen, sequence: ++this.sequence, isInterrupt: false,
-            origin: Date.now()
-        };
+        const ui = this.keys.add(this.keys.make({kind: "gesture", gesture, source: UserInputSource.Screen}));
         this.finishSpeech({interrupted: true, interruptionInput: ui});
-        this.deliver({...ui, isInterrupt});
+        this.keys.tell();
         await settle();
     }
 
@@ -353,10 +348,7 @@ beforeEach(() => {
     engine.ui = screen;
     engine.compass = compass;
     engine.audio.say = (text: string) => phone.say(text);
-    engine.input.subscribe = (deliver: (ui: UserInput) => void) => {
-        phone.deliver = deliver;
-        return () => undefined;
-    };
+    Object.assign(engine.input, phone.keys.calls);
     engine.task.ground = async () => undefined;
     engine.task.delay = () => {
         const never = new ControllablePromise<void>();

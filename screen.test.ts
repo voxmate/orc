@@ -1,14 +1,15 @@
 import {afterEach, beforeEach, expect, test, vi} from "vitest";
 
-const phone = vi.hoisted(() => {
+const phone = await vi.hoisted(async () => {
+    const {FakeKeys} = await import("./fakeKeys");
     const none = () => undefined;
+    const keys = new FakeKeys();
     const phone = {
-        sequence: 0,
+        planes: 0,
         layers: [] as { id: string, plane: any, onEvent: (event: any) => void }[],
         heard: [] as string[],
         privately: [] as string[],
         sounds: [] as number[],
-        deliver: none as (ui: any) => void,
         finishSay: null as null | ((result: any) => void),
         saysWait: false,
 
@@ -20,13 +21,11 @@ const phone = vi.hoisted(() => {
             phone.finishSay = null;
         },
         input(ui: any) {
-            const full = {isInterrupt: false, sequence: ++phone.sequence, origin: Date.now(), ...ui};
-            if (!phone.finishSay)
-                return phone.deliver(full);
+            const full = keys.add(keys.make(ui));
             const finish = phone.finishSay;
             phone.finishSay = null;
-            phone.deliver({...full, isInterrupt: true});
-            finish({interrupted: true, interruptionInput: full});
+            finish?.({interrupted: true, interruptionInput: full});
+            keys.tell();
         },
         gesture: (gesture: number) => phone.input({kind: "gesture", gesture, source: 1}),
         type: (char: string) => phone.input({kind: "keyPress", char, keyKind: 0, shift: false}),
@@ -51,10 +50,7 @@ const phone = vi.hoisted(() => {
         settings: {getVoxmateSettings: async () => ({})},
         events: {subscribe: () => none},
         input: {
-            subscribe: (handler: (ui: any) => void) => {
-                phone.deliver = handler;
-                return none;
-            },
+            ...keys.calls,
             rejectObject: (json: string) => phone.input({kind: "object", object: JSON.parse(json)}),
             setVoiceInputMode: none,
             setGestureScopingIntent: none,
@@ -68,7 +64,7 @@ const phone = vi.hoisted(() => {
                     Object.assign(old, {plane, onEvent});
                     return old.id;
                 }
-                const layer = {id: `plane-${++phone.sequence}`, plane, onEvent};
+                const layer = {id: `plane-${++phone.planes}`, plane, onEvent};
                 phone.layers.push(layer);
                 return layer.id;
             },

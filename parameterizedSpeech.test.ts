@@ -67,7 +67,10 @@ function attachStubOrchestrator(activity: Activity): void {
                 currentContext = prev;
             }
         },
-        handleSpecialUserInput: async () => {},
+        useWhatCutALineShort: async (input: unknown) => input,
+        takeWhatSkips: () => null,
+        readOn: () => undefined,
+        waitingFor: () => [],
         isAttached: () => true,
         isStopped: () => false,
     };

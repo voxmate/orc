@@ -567,7 +567,7 @@ export abstract class RollActivity<T = any> extends Activity<T> {
     protected async goto(ident: string, payload?: any, version?: number): Promise<any | undefined> {
 
         try {
-            const data = await this.leaveFor(ident, payload, version);
+            const data = await this.wrap(voxmate.system.goto(ident, payload, version));
             if (data.code === 0)
                 return data.data ?? {};
         } catch (e) {
@@ -576,18 +576,6 @@ export abstract class RollActivity<T = any> extends Activity<T> {
         }
 
         return null;
-    }
-
-    private async leaveFor(ident: string, payload?: any, version?: number): Promise<IVoxletExecutionResult> {
-        let result: IVoxletExecutionResult | undefined;
-        try {
-            const opening = voxmate.system.goto(ident, payload, version, this.orchestrator.lastUsedInput);
-            this.orchestrator.goBehindAnotherVoxlet();
-            result = await this.wrap(opening);
-            return result;
-        } finally {
-            this.orchestrator.forgetInputFromBefore(result?.ownInputsFrom ?? undefined, result?.handedOverUpTo ?? undefined);
-        }
     }
 
     protected async sayWhyItDidNotOpen(name: string, reason: any) {

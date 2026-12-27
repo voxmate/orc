@@ -1,31 +1,23 @@
 import {afterEach, beforeEach, describe, expect, test, vi} from "vitest";
 
-const hoisted = vi.hoisted(() => {
+const hoisted = await vi.hoisted(async () => {
+    const {FakeKeys} = await import("./fakeKeys");
     const none = () => undefined;
+    const keys = new FakeKeys();
     const engine = {
-        letters: [] as {sequence: number, char: string}[],
+        keys,
         lineMs: 2_000,
-        lastSequence: 0,
-        subscriber: none as (ui: any) => void,
         playing: null as any,
         spoken: [] as string[],
         afterLine: {} as Record<string, () => void>,
-        opened: [] as {ident: string, typed: string, lettersAfter: number}[],
-        input: (fields: object) => ({...fields, isInterrupt: false, sequence: ++engine.lastSequence, origin: Date.now()}),
-        press: (char: string) => {
-            const ui = engine.input({kind: "keyPress", char, keyKind: 0, shift: false});
-            engine.letters.push({sequence: ui.sequence, char});
-            return ui;
-        },
-        slipIn: (ui: any) => {
-            if (!engine.opened.length) engine.subscriber(ui);
-        },
+        opened: [] as {ident: string, typed: string}[],
+        press: (char: string) => keys.make({kind: "keyPress", char, keyKind: 0, shift: false}),
         deliver: (ui: any) => {
-            if (engine.opened.length) return;
+            keys.add(ui);
             const playing = engine.playing;
             engine.playing = null;
-            playing?.resolve({interrupted: true, interruptionInput: {...ui, isInterrupt: true}});
-            engine.subscriber({...ui, isInterrupt: !!playing});
+            playing?.resolve({interrupted: true, interruptionInput: ui});
+            keys.tell();
         }
     };
     (globalThis as Record<string, unknown>)["localStorage"] = {getItem: () => null, setItem: none};
@@ -33,23 +25,16 @@ const hoisted = vi.hoisted(() => {
         environment: {info: () => ({device: {platform: "simulator"}, features: ["beta-update-6"]})},
         system: {
             telemetry: {error: none},
-            goto: (ident: string, payload: any, _version: number, lettersAfter: number) => {
-                engine.opened.push({ident, typed: payload.config?.typed?.char ?? "", lettersAfter});
+            goto: (ident: string, payload: any) => {
+                keys.leave();
+                engine.opened.push({ident, typed: payload.config?.typed?.char ?? ""});
                 return Object.assign(new Promise(none), {cancel: none});
             }
         },
         settings: {getVoxmateSettings: async () => ({enableHapticFeedbackOnMenuOptions: false})},
         events: {subscribe: () => none},
         input: {
-            subscribe: (handler: (ui: any) => void) => {
-                engine.subscriber = handler;
-                return none;
-            },
-            rejectKey: (char: string) => {
-                const returning = engine.input({kind: "keyPress", char, keyKind: 0, shift: false});
-                setTimeout(() => engine.subscriber(returning), 0);
-                return returning.sequence;
-            },
+            ...keys.calls,
             setVoiceInputMode: none,
             setGestureScopingIntent: none,
             setCommandScopingIntent: none,
@@ -133,11 +118,12 @@ async function close() {
         Orchestrator.global.getTopActivity()?.end();
         await vi.advanceTimersByTimeAsync(100);
     }
-    Object.assign(hoisted, {letters: [], spoken: [], opened: [], afterLine: {}, playing: null});
+    hoisted.keys.reset();
+    Object.assign(hoisted, {spoken: [], opened: [], afterLine: {}, playing: null});
 }
 
-const received = () => hoisted.opened.map(({ident, typed, lettersAfter}) => {
-    const later = hoisted.letters.filter(letter => letter.sequence > lettersAfter).map(letter => letter.char);
+const received = () => hoisted.opened.map(({ident, typed}) => {
+    const later = hoisted.keys.unread.map(ui => ui.kind === "keyPress" ? ui.char : "");
     return {ident, text: typed + later.join("")};
 });
 
@@ -154,7 +140,7 @@ function randomFrom(seed: number) {
 async function typeAtAnyMoment(text: string, random: (limit: number) => number) {
     for (const letter of [...text].map(hoisted.press)) {
         if (random(4)) hoisted.deliver(letter);
-        else hoisted.slipIn(letter);
+        else hoisted.keys.give(letter);
         await vi.advanceTimersByTimeAsync(random(random(3) ? 40 : 4_000));
     }
 }
@@ -191,18 +177,13 @@ for (const [name, field] of Object.entries(FIELDS)) {
             expect(received()).toEqual([{ident, text: "4"}]);
         });
 
-        test.each(LINES)("loses no key that arrives long after a later one has cut '%s' short", async line => {
+        test.each(LINES)("loses no key that waits when a later one cuts '%s' short", async line => {
             await open(field);
             while (hoisted.spoken.at(-1) !== line)
                 await vi.advanceTimersByTimeAsync(100);
             const [first, second] = [..."47"].map(hoisted.press);
-            const playing = hoisted.playing;
-            hoisted.playing = null;
-            playing.resolve({interrupted: true, interruptionInput: {...second, isInterrupt: true}});
-            await vi.advanceTimersByTimeAsync(1_000);
-
-            hoisted.slipIn(first);
-            hoisted.slipIn({...second, isInterrupt: true});
+            hoisted.keys.add(first);
+            hoisted.deliver(second);
             await vi.advanceTimersByTimeAsync(LINES.length * LINE_MS);
             expect(received()).toEqual([{ident, text: "47"}]);
         });
@@ -211,7 +192,7 @@ for (const [name, field] of Object.entries(FIELDS)) {
             await open(field);
             const playing = hoisted.playing;
             hoisted.playing = null;
-            playing.resolve({interrupted: true, interruptionInput: {...hoisted.press("4"), isInterrupt: true}});
+            playing.resolve({interrupted: true, interruptionInput: hoisted.press("4")});
             await vi.advanceTimersByTimeAsync(LINES.length * LINE_MS + 1_000);
             expect(hoisted.opened).toEqual([]);
             expect(hoisted.spoken).toEqual(LINES);
@@ -260,7 +241,7 @@ test("whoever types over the title of a menu that takes letters searches at once
 
 test("a swipe over the first line of a form only skips that line", async () => {
     await open({});
-    hoisted.deliver(hoisted.input({kind: "gesture", gesture: Gesture.Right, source: 0}));
+    hoisted.deliver(hoisted.keys.make({kind: "gesture", gesture: Gesture.Right, source: 0}));
     await vi.advanceTimersByTimeAsync(LINES.length * LINE_MS);
     expect(hoisted.opened).toEqual([]);
     expect(hoisted.spoken).toEqual(LINES);

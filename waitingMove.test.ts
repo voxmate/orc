@@ -1,8 +1,10 @@
 import {afterEach, beforeEach, describe, expect, test, vi} from "vitest";
 
-const hoisted = vi.hoisted(() => {
-    const device: { deliver: (ui: any) => void, say: (text: any) => any } = {
-        deliver: () => undefined,
+const hoisted = await vi.hoisted(async () => {
+    const {FakeKeys} = await import("./fakeKeys");
+    const keys = new FakeKeys();
+    const device: { keys: typeof keys, say: (text: any) => any } = {
+        keys,
         say: () => undefined
     };
     const none = () => undefined;
@@ -13,10 +15,7 @@ const hoisted = vi.hoisted(() => {
         settings: {getVoxmateSettings: async () => ({enableHapticFeedbackOnMenuOptions: false})},
         events: {subscribe: () => none},
         input: {
-            subscribe: (handler: (ui: any) => void) => {
-                device.deliver = handler;
-                return none;
-            },
+            ...keys.calls,
             setVoiceInputMode: none,
             setGestureScopingIntent: none,
             setCommandScopingIntent: none,
@@ -59,7 +58,7 @@ class TitledMenu extends RollActivity<void> {
 }
 
 function swipe(gesture: Gesture, origin: number = Date.now()): UserInput {
-    return {kind: "gesture", gesture, source: UserInputSource.Touch, sequence: 1, isInterrupt: false, origin};
+    return hoisted.keys.make({kind: "gesture", gesture, source: UserInputSource.Touch, origin});
 }
 
 async function settle() {
@@ -71,7 +70,7 @@ async function openMenuWith(waiting: UserInput) {
     void new TopActivityOrchestrator().start(TitledMenu).catch(() => undefined);
     await settle();
     expect(spoken).toEqual(["Title"]);
-    hoisted.deliver(waiting);
+    hoisted.keys.give(waiting);
     finishSpeaking();
     await settle();
 }
@@ -89,9 +88,11 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-    hoisted.deliver(swipe(Gesture.DoubleLeft));
-    hoisted.deliver(swipe(Gesture.DoubleLeft));
+    hoisted.keys.give(swipe(Gesture.DoubleLeft));
     await settle();
+    hoisted.keys.give(swipe(Gesture.DoubleLeft));
+    await settle();
+    hoisted.keys.reset();
     vi.useRealTimers();
 });
 

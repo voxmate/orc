@@ -29,12 +29,12 @@ import {removeArrayElement} from "@voxmate/voxmate/utility/array";
 import {IDict} from "@voxmate/voxmate/utility/types";
 import {zoning} from "@voxmate/voxmate/utility/zone";
 import {AsyncAction} from "./types";
-import {HALT_SENTINEL, InputChannel, type InputClaim} from "./InputChannel";
+import {HALT_SENTINEL, InputChannel, type InputClaim, isLetter, isMove, isWayOut, type Wanted} from "./InputChannel";
 import {segmentClauses, STREAM_SEGMENT_MAX_CHARS} from "./sayStream";
 
 const ORC_LS_NAMESPACE = "__voxmate_orc";
-const LONGEST_WAIT_FOR_ARRIVAL_MS = 200;
-const NO_INPUT_YET = -1;
+const NO_KEY_YET = -1;
+const LONGEST_WAIT_OF_LETTERS_MS = 10_000;
 const OWN_GESTURES = [Gesture.CircleClockwise];
 
 class HttpError extends Error {
@@ -287,7 +287,7 @@ export class Orchestrator {
 
     private chain: Link | null = null;
 
-    private unsubscribeFromUserInputs: ((lastUsedInput?: number) => void) | null = null;
+    private stopReading: DeregisterFunction | null = null;
     private unsubscribeFromEvents: DeregisterFunction | null = null;
     private fail = new ControllablePromise();
 
@@ -299,17 +299,11 @@ export class Orchestrator {
     private _isNavigationSuspended = false;
     private _lastUserInputSequence = -1;
     private _lastUserInput: UserInput | null = null;
-    private readonly _returning: UserInput[] = [];
-    private readonly _returnsAs = new Set<number>();
-    private _latestArrival = NO_INPUT_YET;
-    private _lastUsed = NO_INPUT_YET;
-    private _wasLastUsedALetter = true;
-    private _inFrontAgainAt = 0;
-    private _ownInputsFrom = Infinity;
-    private _handedOverUpTo = NO_INPUT_YET;
-    private _isBehindAnotherVoxlet = false;
-    private readonly _takeTheirPlaceWhenTheyArrive = new Set<number>();
-    private _arrival = new ControllablePromise<void>();
+    private _isReading = false;
+    private _latestShown = NO_KEY_YET;
+    private _lastReadAt = 0;
+    private _skips: number | null = null;
+    private readonly _usedForGood = new Set<number>();
 
     private _voxmateSettings: IVoxmateSettings | undefined = undefined;
     private _voxletSettings: any = undefined;
@@ -394,9 +388,10 @@ export class Orchestrator {
         voxmate.input.setCommandScopingIntent(true);
         voxmate.input.setRecordingScopingIntent(true);
 
-        this.unsubscribeFromUserInputs = voxmate.input.subscribe(async ui => {
-            await this.input(ui);
-        }, false);
+        this.stopReading = voxmate.input.onKey(() => {
+            this.showNewKeys();
+            this.readOn();
+        });
 
         this.unsubscribeFromEvents = voxmate.events.subscribe(event => {
             if (event.kind === "settings")
@@ -411,11 +406,7 @@ export class Orchestrator {
         if (!ui)
             return false;
 
-        this._lastUserInput = ui;
-
         try {
-
-            this._lastUserInputSequence = ui.sequence;
 
             if (ui.kind == "gesture") {
                 if (!this._isNavigationSuspended) {
@@ -450,117 +441,116 @@ export class Orchestrator {
         return false;
     }
 
-    async input(ui: UserInput) {
+    private showNewKeys() {
+        for (const ui of voxmate.input.keys()) {
+            if (ui.sequence <= this._latestShown) continue;
+            this._latestShown = ui.sequence;
+            this.getTopActivity()?._keys.show(ui);
+        }
+    }
 
-        if (this._takeTheirPlaceWhenTheyArrive.delete(ui.sequence))
-            ui = {...ui, isInterrupt: false};
-
-        if (this._isBehindAnotherVoxlet)
+    readOn() {
+        if (this._isReading)
             return;
-
-        if (!ui.isInterrupt)
-            await Promise.all(this.inputsDueAt(ui).filter(due => !this.isFromBefore(due)).map(due => this.route(due)));
-
-        this._latestArrival = Math.max(this._latestArrival, ui.sequence);
-        this._arrival.resolve();
-        this._arrival = new ControllablePromise<void>();
+        this._isReading = true;
+        try {
+            let top = this.getTopActivity();
+            while (top && this.readNextFor(top))
+                top = this.getTopActivity();
+        } finally {
+            this._isReading = false;
+        }
     }
 
-    async everythingHandedOver() {
-        const latest = this._handedOverUpTo;
-        this._handedOverUpTo = NO_INPUT_YET;
-        if (latest > this._latestArrival)
-            await this.everythingBefore({sequence: latest});
-    }
-
-    async everythingHandedBack(): Promise<boolean> {
-        await this.everythingHandedOver();
-        if (!this._returnsAs.size)
+    private readNextFor(top: Activity): boolean {
+        const wanted = top._keys.wants(this.waitingFor(top), ui => this.wantedByEveryScreen(ui));
+        if (!wanted)
             return false;
-        await this.everythingBefore({sequence: Math.max(...this._returnsAs)});
+        this.read(wanted.ui);
+        if (wanted.isFinal)
+            this._usedForGood.add(wanted.ui.sequence);
+        wanted.hand();
         return true;
     }
 
-    async mayBeTakenFromALine(ui: UserInput): Promise<boolean> {
-        await this.everythingBefore(ui);
-        if (this._latestArrival >= ui.sequence)
-            return true;
-        this._takeTheirPlaceWhenTheyArrive.add(ui.sequence);
-        return false;
+    private wantedByEveryScreen(ui: UserInput): Wanted | null {
+        const isForAll = ui.kind === "recording" || ui.kind === "command"
+            || ui.kind === "gesture" && ui.gesture === Gesture.CircleClockwise
+            || !this._isNavigationSuspended && isWayOut(ui);
+        return isForAll ? {ui, isFinal: true, hand: () => void this.handleSpecialUserInput(ui)} : null;
     }
 
-    async everythingBefore(interruption: Pick<UserInput, "sequence">) {
-        const giveUp = new ControllablePromise<void>();
-        const timer = setTimeout(() => giveUp.resolve(), LONGEST_WAIT_FOR_ARRIVAL_MS);
-        while (this._latestArrival < interruption.sequence && !giveUp.resolved)
-            await Promise.race([this._arrival, giveUp]);
-        clearTimeout(timer);
+    waitingFor(screen: Activity): UserInput[] {
+        const keys = voxmate.input.keys();
+        const struck = screen._keys.lastChoiceBehindLetters(keys);
+        if (!struck)
+            return keys;
+        this.read(struck);
+        voxmate.audio.haptic(HapticSignal.Tick);
+        return keys.filter(ui => ui.sequence > struck.sequence);
     }
 
-    get lastUsedInput(): number {
-        return this._lastUsed;
+    read(ui: UserInput) {
+        voxmate.input.read(ui.sequence);
+        this._lastReadAt = Date.now();
+        this._lastUserInput = ui;
+        this._lastUserInputSequence = ui.sequence;
     }
 
-    markUsed(ui: UserInput) {
-        if (ui.sequence < this._lastUsed)
-            return;
-        this._lastUsed = ui.sequence;
-        this._wasLastUsedALetter = ui.kind === "keyPress" && ui.keyKind === KeyKind.Regular;
+    putBack(ui: UserInput) {
+        if (!this._usedForGood.has(ui.sequence))
+            voxmate.input.putBack(ui.sequence);
     }
 
-    leaveUnused(ui: UserInput) {
-        this._lastUsed = Math.min(this._lastUsed, ui.sequence - 1);
-        this._wasLastUsedALetter = true;
+    skipWith(ui: UserInput) {
+        this.putBack(ui);
+        this._skips = ui.sequence;
     }
 
-    keepPlaceOf(ui: UserInput, returnsAs: number) {
-        this.leaveUnused(ui);
-        this._returning.push({...ui, isInterrupt: false}, ...this.getTopActivity()?.takeInputsAfter(ui.sequence) ?? []);
-        this._returnsAs.add(returnsAs);
+    takeWhatSkips(): UserInput | null {
+        const top = this.getTopActivity();
+        const next = top?._keys.relevant(this.waitingFor(top))[0];
+        if (!next || next.sequence !== this._skips)
+            return null;
+        this._skips = null;
+        this.read(next);
+        return next;
     }
 
-    goBehindAnotherVoxlet() {
-        this._isBehindAnotherVoxlet = true;
+    takeWhatCutALineShort(cutBy: UserInput): UserInput | null {
+        const top = this.getTopActivity();
+        const ui = top?._keys.relevant(this.waitingFor(top), cutBy)[0];
+        if (!ui)
+            return null;
+        this.read(ui);
+        return ui;
     }
 
-    forgetInputFromBefore(ownInputsFrom: number = Infinity, handedOverUpTo: number = NO_INPUT_YET) {
-        this._isBehindAnotherVoxlet = false;
-        this._inFrontAgainAt = Date.now();
-        this._ownInputsFrom = ownInputsFrom;
-        this._handedOverUpTo = handedOverUpTo;
-        this._latestArrival = Math.min(this._latestArrival, ownInputsFrom - 1);
-        this._returning.length = 0;
-        this._returnsAs.clear();
-        this.getTopActivity()?.dropInputsBefore(Math.max(ownInputsFrom, handedOverUpTo + 1));
+    private strikeWhatWaitedTooLong() {
+        const latest = Date.now() - LONGEST_WAIT_OF_LETTERS_MS;
+        const old = voxmate.input.keys().filter(ui => Math.max(ui.origin, this._lastReadAt) < latest).at(-1);
+        if (old)
+            this.read(old);
     }
 
-    private isFromBefore(ui: UserInput): boolean {
-        return ui.sequence < this._ownInputsFrom && ui.origin < this._inFrontAgainAt && this._inFrontAgainAt <= Date.now();
+    async useWhatCutALineShort(cutBy: UserInput | null | undefined): Promise<UserInput | null> {
+        if (!cutBy)
+            return null;
+        const taken = this.takeWhatCutALineShort(cutBy);
+        await this.handleSpecialUserInput(taken);
+        return taken ?? (this._usedForGood.has(cutBy.sequence) ? cutBy : null);
     }
 
-    private inputsDueAt(ui: UserInput): UserInput[] {
-
-        if (!this._returnsAs.has(ui.sequence))
-            this._returning.push(ui);
-
-        if (ui.sequence < Math.max(...this._returnsAs))
-            return [];
-
-        this._returnsAs.clear();
-        return this._returning.splice(0).sort((one, other) => one.sequence - other.sequence);
+    strikeWhatWaits(): UserInput[] {
+        const keys = voxmate.input.keys();
+        const latest = keys.at(-1);
+        if (latest)
+            this.read(latest);
+        return keys;
     }
 
-    private async route(ui: UserInput) {
-
-        const handled = await this.handleSpecialUserInput(ui);
-
-        if (handled)
-            return this.markUsed(ui);
-
-        await this.delegateToTopActivity(async activity => {
-            if (!activity.input(ui))
-                console.error(`Input ${ui.kind} undeliverable to top activity, dropped`);
-        });
+    get latestKey(): number {
+        return voxmate.input.keys().at(-1)?.sequence ?? this._lastUserInputSequence;
     }
 
     inject(property: string, value: any): this {
@@ -600,8 +590,8 @@ export class Orchestrator {
     private stopMonitoringInputs() {
         this.suspendNavigation();
 
-        if (this.unsubscribeFromUserInputs)
-            this.unsubscribeFromUserInputs(this._wasLastUsedALetter ? undefined : this._lastUsed);
+        this.stopReading?.();
+        this.stopReading = null;
 
         if (this.unsubscribeFromEvents)
             this.unsubscribeFromEvents();
@@ -728,11 +718,14 @@ export class Orchestrator {
         await this.prepareActivity(activity);
 
         managing = !this.chain || managing;
+        if (activity._keys.takesText && this.getTopActivity()?._keys.takesText === false)
+            this.strikeWhatWaitedTooLong();
 
         if (managing) {
             this.chain = {activity: activity, previous: this.chain, stack: []};
             voxmate.input.setVoiceInputMode(activity.voiceInputMode);
         } else this.chain!.stack.push(activity);
+        activity._keys.comesToTheTop(this.latestKey);
 
         let result = null;
         let error = null;
@@ -793,6 +786,7 @@ export class Orchestrator {
         } else {
             removeArrayElement(this.chain!.stack, activity);
         }
+        this.readOn();
 
         if (error)
             throw error;
@@ -1043,7 +1037,7 @@ export abstract class Activity<T = any> {
     private _outcome: Outcome<T> = RUNNING;
     private readonly _endPromise = new ControllablePromise<any>();
 
-    private readonly _inputs = new InputChannel();
+    readonly _keys: InputChannel;
 
     readonly isSubordinate: boolean;
     readonly voiceInputMode: VoiceInputMode = VoiceInputMode.NoInput;
@@ -1072,8 +1066,7 @@ export abstract class Activity<T = any> {
         this._loadingErrorPrompt = options.loadingErrorPrompt || LOADING_ERROR_PROMPT;
         this.isSubordinate = !!options.isSubordinate;
         this._freezeQuietly = !!options.freezeQuietly;
-        if (options.takesText)
-            this._inputs.keepLetters();
+        this._keys = new InputChannel(ui => this.orchestrator.putBack(ui), options.takesText);
     }
 
     get isSimulator() {
@@ -1087,11 +1080,6 @@ export abstract class Activity<T = any> {
     async exec<Q>(activity: Activity<Q>): Promise<Q> {
 
         const newContext = !activity.isSubordinate;
-
-        const interrupt = this.getInterrupt();
-        activity.setInterrupt(interrupt);
-        for (let move = this._inputs.takeQueuedMove(); move; move = this._inputs.takeQueuedMove())
-            activity._inputs.queue(move);
 
         let suspendNavigationAfterExecute = false;
         if (this.orchestrator.isNavigationSuspended) {
@@ -1235,7 +1223,7 @@ export abstract class Activity<T = any> {
         }
 
         this._outcome = outcome;
-        this._inputs.dispose();
+        this._keys.dispose();
 
         try {
             if (!unwindsItsOwnStack(outcome))
@@ -1273,7 +1261,7 @@ export abstract class Activity<T = any> {
     }
 
     getInterrupt(): UserInput | null {
-        return this._inputs.takeCarried();
+        return this.orchestrator.takeWhatSkips();
     }
 
     async execOutsideNavigationalScope<T = void>(fn: () => Promise<T>): Promise<T> {
@@ -1446,18 +1434,12 @@ export abstract class Activity<T = any> {
     /* Make SAY_ Cohesive */
 
     rejectUI(ui: Partial<UserInput> | undefined | null, delay: number = 0, soft: boolean = true) {
-
-        const returnsAs = this.handToEngine(ui, delay, soft);
-        if (returnsAs && ui?.sequence)
-            this.orchestrator.keepPlaceOf(ui as UserInput, returnsAs);
-    }
-
-    private handToEngine(ui: Partial<UserInput> | undefined | null, delay: number, soft: boolean): number | undefined {
-        if (ui?.kind == "gesture" && ui.gesture !== undefined)
-            return voxmate.input.rejectGesture(ui.gesture, delay, soft);
-        if (ui?.kind == "keyPress" && ui.char !== undefined)
-            return voxmate.input.rejectKey(ui.char, ui.keyKind, ui.shift, delay, soft);
-        return undefined;
+        if (ui?.sequence !== undefined)
+            this.orchestrator.putBack(ui as UserInput);
+        else if (ui?.kind == "gesture" && ui.gesture !== undefined)
+            voxmate.input.rejectGesture(ui.gesture, delay, soft);
+        else if (ui?.kind == "keyPress" && ui.char !== undefined)
+            voxmate.input.rejectKey(ui.char, ui.keyKind, ui.shift, delay, soft);
     }
 
     protected routeInterrupt(ui: UserInput | null): UserInput | null {
@@ -1539,11 +1521,11 @@ export abstract class Activity<T = any> {
 
     protected async sayOnce(text: Sayable, options?: IExtendedSpeechOptions): Promise<IAudioResult> {
         const result = await this.wrap(voxmate.audio.say(await text, this.qualifySpeechOptions(options)));
-        if (result.interrupted) {
-            await this.orchestrator.handleSpecialUserInput(result.interruptionInput);
-            await this.haltIfEnded();
-        }
-        return result;
+        if (!result.interruptionInput)
+            return result;
+        const interruptionInput = await this.orchestrator.useWhatCutALineShort(result.interruptionInput);
+        await this.haltIfEnded();
+        return {...result, interruptionInput};
     }
 
     async say<T extends Sayable | TokenStream>(text: T, options?: ExtendedSpeechOptionsFor<T>): Promise<UserInput | null> {
@@ -1579,18 +1561,8 @@ export abstract class Activity<T = any> {
 
         if (speech && speech.interrupted) {
 
-            const interruption = speech.interruptionInput;
-            if (interruption && !await this.orchestrator.mayBeTakenFromALine(interruption)) {
-                await this.haltIfEnded();
-                return null;
-            }
-
-            await this.orchestrator.handleSpecialUserInput(interruption);
+            const ui = await this.orchestrator.useWhatCutALineShort(speech.interruptionInput);
             await this.haltIfEnded();
-
-            const ui = interruption && (this.orchestrator.getTopActivity()?.takeEarliestInput(interruption) ?? interruption);
-            if (ui)
-                this.orchestrator.markUsed(ui);
 
             if (qualifiedOptions?.forwardInterrupt && ui) {
                 this.rejectUI(ui);
@@ -1668,14 +1640,10 @@ export abstract class Activity<T = any> {
     }
 
     protected async sayUntilTyping(text: Sayable): Promise<void> {
-        const ui = this._inputs.takeQueuedLetter() ?? await this.sayDynamicInfo(text) ?? this._inputs.takeQueuedLetter();
-        if (ui?.kind === "keyPress" && ui.keyKind === KeyKind.Regular)
+        const isTyping = () => this._keys.relevant(this.orchestrator.waitingFor(this)).some(isLetter);
+        const ui = isTyping() ? null : await this.sayDynamicInfo(text);
+        if (isLetter(ui))
             this.rejectUI(ui);
-    }
-
-    protected handKeysTo(activity: Activity) {
-        for (const key of this._inputs.takeKeysAfter(this.orchestrator.lastUsedInput))
-            activity.input(key);
     }
 
     // TODO: Remove Say Skipping, prefer SayGroups, or {forwardInterrupt: true} option
@@ -1742,45 +1710,48 @@ export abstract class Activity<T = any> {
         return null;
     }
 
-    protected takeWaitingMove(): UserInput | null {
-        return this.useWaiting(this._inputs.takeQueuedMove());
-    }
-
-    protected takeWaitingInput(): UserInput | null {
-        return this.useWaiting(this._inputs.takeQueued());
-    }
-
-    private useWaiting(ui: UserInput | null): UserInput | null {
-        if (ui)
-            this.orchestrator.markUsed(ui);
+    protected takeWaiting(isWanted: (ui: UserInput) => boolean = () => true): UserInput | null {
+        this.orchestrator.readOn();
+        const waiting = this._keys.relevant(this.orchestrator.waitingFor(this));
+        const ui = this._keys.takesText ? waiting.slice(0, 1).find(isWanted) : waiting.find(isWanted);
+        if (!ui)
+            return null;
+        this.orchestrator.read(ui);
         return this.routeInterrupt(ui);
     }
 
-    input(ui: UserInput): boolean {
-        return this._inputs.input(ui);
+    protected takeWaitingMove(): UserInput | null {
+        return this.takeWaiting(isMove);
     }
 
-    takeInputsAfter(sequence: number): UserInput[] {
-        return this._inputs.takeQueuedAfter(sequence);
+    protected takeWaitingInput(): UserInput | null {
+        return this.takeWaiting();
     }
 
-    dropInputsBefore(sequence: number) {
-        this._inputs.dropQueuedBefore(sequence);
+    offer(ui: UserInput) {
+        this._keys.offer(ui);
     }
 
-    takeEarliestInput(ui: UserInput): UserInput {
-        return this._inputs.takeEarliest(ui);
+    showsSomethingElse() {
+        this._keys.changes(this.orchestrator.latestKey);
+    }
+
+    protected strikeWhatWaits(): UserInput[] {
+        return this.orchestrator.strikeWhatWaits();
     }
 
     private leaseInput(): InputLease {
 
-        const own = this._inputs.claim();
+        const own = this._keys.claim();
         const ctx = this.orchestrator.getContext();
 
-        if (this === ctx.activity)
+        if (this === ctx.activity) {
+            this.orchestrator.readOn();
             return this.leaseOver([own], this.haltOwnerWhenLaneCloses(this, this.wrapAny(own.promise)));
+        }
 
-        const other = ctx.activity._inputs.claim();
+        const other = ctx.activity._keys.claim();
+        this.orchestrator.readOn();
         return this.leaseOver([own, other], this.race(
             this.haltOwnerWhenLaneCloses(this, this.wrapAny(own.promise, false)),
             this.haltOwnerWhenLaneCloses(ctx.activity, this.wrapAny(other.promise, false))));
@@ -1804,7 +1775,6 @@ export abstract class Activity<T = any> {
                 }
             },
             commit: taken => {
-                this.orchestrator.markUsed(taken);
                 for (const claim of claims) {
                     if (claim.held === taken)
                         claim.commit();
@@ -1864,15 +1834,11 @@ export abstract class Activity<T = any> {
     }
 
     tapInput(predicate: (ui: UserInput) => boolean, handler: (ui: UserInput) => void): DeregisterFunction {
-        const handle = this.guardedInputHandler(handler);
-        return this.autoClearing(this._inputs.tap(predicate, ui => {
-            this.orchestrator.markUsed(ui);
-            handle(ui);
-        }));
+        return this.autoClearing(this._keys.tap(predicate, this.guardedInputHandler(handler), this.orchestrator.latestKey));
     }
 
     observeInput(handler: (ui: UserInput) => void): DeregisterFunction {
-        return this.autoClearing(this._inputs.observe(this.guardedInputHandler(handler)));
+        return this.autoClearing(this._keys.observe(this.guardedInputHandler(handler)));
     }
 
     private guardedInputHandler(handler: (ui: UserInput) => void): (ui: UserInput) => void {
@@ -1893,7 +1859,8 @@ export abstract class Activity<T = any> {
     }
 
     setInterrupt(ui: UserInput | null) {
-        this._inputs.carry(ui);
+        if (ui)
+            this.orchestrator.skipWith(ui);
     }
 
     haptic(signal: HapticSignal) {
@@ -2066,6 +2033,11 @@ export abstract class Activity<T = any> {
         }
     }
 
+    private get wasTypedAhead(): boolean {
+        const waiting = this._keys.relevant(this.orchestrator.waitingFor(this));
+        return waiting.some(ui => this._keys.takesText || ui.kind === "keyPress");
+    }
+
     async invokeHint(): Promise<boolean> {
         const hint = await this.hint();
 
@@ -2079,7 +2051,7 @@ export abstract class Activity<T = any> {
 
         let ui = await this.asSayGroup(async () => {
             for (let part of blocks) {
-                if (this._inputs.holdsWhatWasTypedAhead) break;
+                if (this.wasTypedAhead) break;
                 await this.sayDynamicInfo(part);
             }
         });
@@ -2162,12 +2134,8 @@ export abstract class Activity<T = any> {
 
             await this.haltIfEnded();
 
-            const ui = this.getInterrupt();
-            if (ui != null)
-                this.setInterrupt(ui);
-
             // If help shown more than 3 times, do not show help
-            if (!this.isSubordinate && !this._inputs.holdsWhatWasTypedAhead) {
+            if (!this.isSubordinate && !this.wasTypedAhead) {
                 const key = "___voxmate_hint_for_" + this.constructor.name;
                 await this.repeatAtMost(key, async () => {
                     await this.invokeHint();
@@ -2175,7 +2143,7 @@ export abstract class Activity<T = any> {
             }
 
             this.getInterrupt();
-            this._inputs.open();
+            this._keys.open();
             return await this.run();
 
         } catch (e) {

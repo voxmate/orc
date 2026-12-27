@@ -1,4 +1,5 @@
 import {Actor, Gesture, GestureUserInput, HapticSignal, IPrompt, ISpeechOptions, UserInput, Sound} from "@voxmate/voxmate";
+import {isMove} from "./InputChannel";
 import {Activity, IActivityConstructor, ISayItem, ItemName, Sayable, ThunkActivity} from "./orc";
 
 type Picked<T> = (item: T, by: UserInput | null) => Promise<any>
@@ -235,14 +236,11 @@ export class PickOneActivity<T> extends Activity<T> {
         if (!ui || ui.kind == "gesture")
             return;
 
-        if (config.throwRejectedInput) {
-            for (const later of this.takeInputsAfter(ui.sequence))
-                this.rejectUI(later);
+        if (config.throwRejectedInput)
             throw new PickerRejectedInput(ui);
-        }
 
         if (config.upstreamRejectedInput)
-            config.upstreamRejectedInput.input(ui);
+            config.upstreamRejectedInput.offer(ui);
     }
 
     protected async pick<T>(items: T[], config: IPickerConfig<T>, picked: Picked<T> | null = null): Promise<PickedItem<T> | undefined> {
@@ -338,8 +336,8 @@ export class PickOneActivity<T> extends Activity<T> {
             if (picked)
                 await picked(items[idx], null); //SIC, should forward ActivityDeclarae without destructure
 
-            const isHandedBack = await this.orchestrator.everythingHandedBack();
-            let ui = isHandedBack ? this.takeWaitingInput() : this.takeWaitingMove();
+            const isKnown = this.named === items[idx];
+            let ui = this.takeWaiting(ui => isKnown || isMove(ui) || !!config.throwRejectedInput && ui.kind === "keyPress");
 
             if (!ui || this.named !== items[idx] && classifyPickerInput(ui, stance).kind === "select") {
                 this.named = items[idx];

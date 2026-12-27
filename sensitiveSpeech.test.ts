@@ -57,7 +57,7 @@ beforeEach(() => {
     vi.spyOn(activity, "exec").mockImplementation(async (child: any) =>
         child instanceof PickVisitActivity ? readAloud(child) : child.run());
     vi.spyOn(activity, "orchestrator", "get").mockReturnValue({
-        lastUserInputSequence: 0, getTopActivity: () => null, speakingOnOver: (_: unknown, speak: () => Promise<unknown>) => speak()
+        lastUserInputSequence: 0, getTopActivity: () => null, takeWhatSkips: () => null, readOn: () => undefined, waitingFor: () => [], speakingOnOver: (_: unknown, speak: () => Promise<unknown>) => speak()
     });
     vi.spyOn(activity, "outcome", "get").mockReturnValue({kind: "ended"});
 });

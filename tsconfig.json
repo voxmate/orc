@@ -15,5 +15,5 @@
 		"lib": ["es2017", "es2018.asynciterable"]
 	},
 	"include": ["*.ts", "navigation/*.ts", "spatial/*.ts", "../common/types.d.ts"],
-	"exclude": ["*.test.ts", "spatial/*.test.ts", "spatial/fakeWorld.ts", "vitest.config.ts", "testSetup.ts", "testHelpers.ts"]
+	"exclude": ["*.test.ts", "spatial/*.test.ts", "spatial/fakeWorld.ts", "vitest.config.ts", "testSetup.ts", "testHelpers.ts", "fakeKeys.ts"]
 }

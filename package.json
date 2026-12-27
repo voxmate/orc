@@ -10,6 +10,7 @@
     "navigation/",
     "spatial/",
     "!*.test.ts",
+    "!fakeKeys.ts",
     "!testHelpers.ts",
     "!testSetup.ts",
     "!spatial/*.test.ts",

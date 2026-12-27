@@ -162,10 +162,6 @@ function choicesOn(placed: IPlacedPart[]): string {
     return JSON.stringify(placed.filter(({part}) => part.press).map(({part, region}) => [region.id, part.text ?? part.name]));
 }
 
-function isLetterOrMove(ui: UserInput): boolean {
-    return ui.kind === "keyPress" || ui.kind === "gesture" && (ui.gesture === Gesture.Down || ui.gesture === Gesture.Up);
-}
-
 interface IPressedPart {
     screen: string;
     press: number;
@@ -290,7 +286,7 @@ export class Screen {
         await this.activity.haltIfEnded();
         this.show();
         if (choicesOn(this.placed) !== choices)
-            this.activity.takeInputsAfter(-1).filter(isLetterOrMove).forEach(ui => this.activity.input(ui));
+            this.activity.showsSomethingElse();
         if (answer)
             return this.activity.setInterrupt(await this.activity.sayDynamicInfo(answer, {
                 sensitive: this.isSensitive || !!part.sensitive

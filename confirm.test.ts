@@ -1,21 +1,22 @@
 import {afterEach, beforeEach, expect, test, vi} from "vitest";
 
-const hoisted = vi.hoisted(() => {
+const hoisted = await vi.hoisted(async () => {
+    const {FakeKeys} = await import("./fakeKeys");
     const none = () => undefined;
+    const keys = new FakeKeys();
     const engine = {
-        lastSequence: 0,
+        keys,
         claimed: [] as number[],
-        subscriber: none as (ui: any) => void,
         playing: null as any,
         spoken: [] as string[],
         sounds: [] as number[],
         isSilent: false,
         swipe: (gesture: number) => {
-            const ui = {kind: "gesture", gesture, source: 0, isInterrupt: false, sequence: ++engine.lastSequence, origin: Date.now()};
+            const ui = keys.add(keys.make({kind: "gesture", gesture, source: 0}));
             const playing = engine.claimed.includes(gesture) ? null : engine.playing;
             if (playing) engine.playing = null;
-            playing?.resolve({playedToCompletion: false, interrupted: true, interruptionInput: {...ui, isInterrupt: true}});
-            engine.subscriber({...ui, isInterrupt: !!playing});
+            playing?.resolve({playedToCompletion: false, interrupted: true, interruptionInput: ui});
+            keys.tell();
         }
     };
     (globalThis as Record<string, unknown>)["localStorage"] = {getItem: () => null, setItem: none};
@@ -25,10 +26,7 @@ const hoisted = vi.hoisted(() => {
         settings: {getVoxmateSettings: async () => ({enableHapticFeedbackOnMenuOptions: false})},
         events: {subscribe: () => none},
         input: {
-            subscribe: (handler: (ui: any) => void) => {
-                engine.subscriber = handler;
-                return none;
-            },
+            ...keys.calls,
             setVoiceInputMode: none,
             setGestureScopingIntent: (gestures: number[]) => {
                 engine.claimed = gestures;
@@ -112,6 +110,7 @@ afterEach(async () => {
         Orchestrator.global.getTopActivity()?.end();
         await vi.advanceTimersByTimeAsync(100);
     }
+    hoisted.keys.reset();
     vi.useRealTimers();
 });
 

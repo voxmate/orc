@@ -1,23 +1,22 @@
 import {afterEach, beforeEach, expect, test, vi} from "vitest";
 
-const hoisted = vi.hoisted(() => {
+const hoisted = await vi.hoisted(async () => {
+    const {FakeKeys} = await import("./fakeKeys");
     const none = () => undefined;
+    const keys = new FakeKeys();
     const engine = {
-        lastSequence: 0,
-        returning: [] as any[],
-        subscriber: none as (ui: any) => void,
+        keys,
         playing: null as any,
         spoken: [] as string[],
         lengthOfALine: 0,
         closeField: none as (handedOver: any[]) => void,
-        swipe: (gesture: number) => ({
-            kind: "gesture", gesture, source: 0, isInterrupt: false, sequence: ++engine.lastSequence, origin: Date.now()
-        }),
+        swipe: (gesture: number) => keys.make({kind: "gesture", gesture, source: 0}),
         deliver: (ui: any) => {
+            keys.add(ui);
             const playing = engine.playing;
             engine.playing = null;
-            playing?.resolve({interrupted: true, interruptionInput: {...ui, isInterrupt: true}});
-            engine.subscriber({...ui, isInterrupt: !!playing});
+            playing?.resolve({interrupted: true, interruptionInput: ui});
+            keys.tell();
         }
     };
     (globalThis as Record<string, unknown>)["localStorage"] = {getItem: () => null, setItem: none};
@@ -26,14 +25,13 @@ const hoisted = vi.hoisted(() => {
         system: {
             telemetry: {error: none},
             goto: () => {
+                keys.leave();
+                keys.goOnInAnother();
                 let finish: any;
                 const closing: any = new Promise(resolve => finish = resolve);
                 engine.closeField = handedOver => {
-                    finish({
-                        timeTaken: 1, code: 0, data: "bob",
-                        ownInputsFrom: handedOver[0].sequence, handedOverUpTo: handedOver[handedOver.length - 1].sequence
-                    });
-                    setTimeout(() => handedOver.forEach(ui => engine.subscriber(ui)), 20);
+                    keys.comeBack(handedOver);
+                    finish({timeTaken: 1, code: 0, data: "bob"});
                 };
                 closing.cancel = none;
                 return closing;
@@ -42,15 +40,7 @@ const hoisted = vi.hoisted(() => {
         settings: {getVoxmateSettings: async () => ({enableHapticFeedbackOnMenuOptions: false})},
         events: {subscribe: () => none},
         input: {
-            subscribe: (handler: (ui: any) => void) => {
-                engine.subscriber = handler;
-                return none;
-            },
-            rejectGesture: (gesture: number) => {
-                const returning = engine.swipe(gesture);
-                setTimeout(() => engine.deliver(returning), 20);
-                return returning.sequence;
-            },
+            ...keys.calls,
             setVoiceInputMode: none,
             setGestureScopingIntent: none,
             setCommandScopingIntent: none,
@@ -144,6 +134,7 @@ afterEach(async () => {
         Orchestrator.global.getTopActivity()?.end();
         await vi.advanceTimersByTimeAsync(100);
     }
+    hoisted.keys.reset();
     vi.useRealTimers();
 });
 
@@ -190,24 +181,8 @@ test("swipes made while a field closed all count, and the place before them isn'
 
     const madeMeanwhile = [Gesture.Down, Gesture.Down].map(hoisted.swipe);
     await vi.advanceTimersByTimeAsync(10_000);
-    hoisted.closeField(madeMeanwhile.map(ui => ({...ui, origin: Date.now()})));
+    hoisted.closeField(madeMeanwhile);
     await vi.advanceTimersByTimeAsync(300);
 
     expect(hoisted.spoken).toEqual(["Third"]);
 });
-
-for (const [when, arrivesFirst] of [["before the field opened", false], ["while the field was in front", true]] as const)
-    test(`a swipe that arrived here ${when} and is handed back counts once`, async () => {
-        await open(Fields);
-        await vi.advanceTimersByTimeAsync(10_000);
-        const [right, down] = [Gesture.Right, Gesture.Down].map(hoisted.swipe);
-        hoisted.spoken.length = 0;
-        hoisted.deliver(right);
-        if (!arrivesFirst) hoisted.subscriber(down);
-        await vi.advanceTimersByTimeAsync(300);
-        if (arrivesFirst) hoisted.subscriber(down);
-
-        hoisted.closeField([down]);
-        await vi.advanceTimersByTimeAsync(300);
-        expect(hoisted.spoken).toEqual(["Second"]);
-    });

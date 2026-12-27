@@ -513,8 +513,8 @@ export abstract class BasePlayer<TResult = any> extends RollActivity<TResult> {
                 }
 
 
-                if (audio && audio.interruptionInput) {
-                    const ui = audio.interruptionInput;
+                const ui = audio?.interruptionInput ? this.orchestrator.takeWhatCutALineShort(audio.interruptionInput) : null;
+                if (ui) {
 
                     if (await this.orchestrator.handleSpecialUserInput(ui))
                         return null;

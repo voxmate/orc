@@ -202,7 +202,7 @@ class FormActivity extends RollActivity {
         if (spec.type == "text") {
             if (spec.useDialPad) {
                 if (typed)
-                    this.orchestrator.leaveUnused(typed);
+                    this.rejectUI(typed);
                 this.responses[field] = await this.editDialPadField(current, {
                     initial: spec.initialText ?? undefined,
                     maxInputLength: spec.maxLength ?? undefined,
@@ -520,9 +520,7 @@ export abstract class RichActivity<T = any> extends RollActivity<T> {
     }
 
     async fillForm<TForm extends IForm>(form: TForm): Promise<FormResponse<TForm>> {
-        const activity = new FormActivity(form);
-        this.handKeysTo(activity);
-        return await this.exec(activity);
+        return await this.exec(new FormActivity(form));
     }
 
     async scanQRCode(): Promise<QRCode> {

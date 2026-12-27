@@ -6,9 +6,14 @@ export const HALT_SENTINEL = Symbol("HALT");
 
 // A swipe acted on within this window is still what the user meant; replaying
 // anything older mistargets the next prompt instead. Measured against the input's
-// ingestion origin (stamped once by the engine), so buffering never extends the
+// ingestion origin (stamped once by the engine), so waiting never extends the
 // window — every layer shares one anchor rather than composing its own.
 export const INPUT_REPLAY_TTL_MS = 1500;
+
+const NO_KEY_YET = -1;
+const MOVES: Gesture[] = [Gesture.Up, Gesture.Down];
+const CHOICES: Gesture[] = [Gesture.Right, Gesture.DoubleRight, Gesture.DoubleTap];
+const WAYS_OUT: Gesture[] = [Gesture.Left, Gesture.DoubleLeft];
 
 export type InputClaim = {
     readonly promise: Promise<UserInput>;
@@ -17,139 +22,145 @@ export type InputClaim = {
     abandon(): void;
 };
 
+export type Wanted = {
+    readonly ui: UserInput;
+    readonly isFinal: boolean;
+    hand(): void;
+};
+
 type InputTap = {
+    after: number;
     predicate: (ui: UserInput) => boolean;
     handler: (ui: UserInput) => void;
 };
 
 type LiveClaim = {
-    offer(ui: UserInput): boolean;
+    readonly isMet: boolean;
+    meet(ui: UserInput): void;
     halt(): void;
 };
 
-function isTyped(ui: UserInput): boolean {
-    return ui.kind === "keyPress";
+function isOneOf(gestures: Gesture[], ui: UserInput | undefined): boolean {
+    return ui?.kind === "gesture" && gestures.includes(ui.gesture);
 }
 
-function isLetter(ui: UserInput): boolean {
-    return ui.kind === "keyPress" && ui.keyKind === KeyKind.Regular;
+function isTyped(ui: UserInput | undefined): boolean {
+    return ui?.kind === "keyPress";
 }
 
-function isMove(ui: UserInput | undefined): boolean {
-    return ui?.kind === "gesture" && (ui.gesture === Gesture.Up || ui.gesture === Gesture.Down);
+export function isLetter(ui: UserInput | null | undefined): boolean {
+    return ui?.kind === "keyPress" && ui.keyKind === KeyKind.Regular;
 }
 
-function withoutSuperseded(inputs: UserInput[], everyMoveCounts: boolean): UserInput[] {
-    const lastLetter = inputs.map(isTyped).lastIndexOf(true);
-    const isBeforeSomethingElse = (i: number) => isTyped(inputs[i + 1]) || everyMoveCounts && isMove(inputs[i + 1]);
-    return inputs.filter((ui, i) => i === inputs.length - 1 || isTyped(ui) || isBeforeSomethingElse(i) || isMove(ui) && (everyMoveCounts || i < lastLetter));
-}
+export const isMove = (ui: UserInput | undefined) => isOneOf(MOVES, ui);
+export const isChoice = (ui: UserInput | undefined) => isOneOf(CHOICES, ui);
+export const isWayOut = (ui: UserInput | undefined) => isOneOf(WAYS_OUT, ui);
 
 export class InputChannel {
 
     private _disposed = false;
     private claims: LiveClaim[] = [];
-    private queued: UserInput[] = [];
-    private carried: UserInput | null = null;
-    private openedAt: number | null = null;
-    private takesText = false;
-    private lastTakenAt = 0;
-
     private taps: InputTap[] = [];
     private observers: ((ui: UserInput) => void)[] = [];
+    private openedAt: number | null = null;
+    private lastTakenAt = 0;
+    private choicesCountAfter = NO_KEY_YET;
 
-    input(ui: UserInput): boolean {
-
-        if (this._disposed)
-            return false;
-
-        for (const observer of [...this.observers])
-            observer(ui);
-
-        for (let i = this.taps.length - 1; i >= 0; --i) {
-            const tap = this.taps[i];
-            if (tap.predicate(ui)) {
-                tap.handler(ui);
-                return true;
-            }
-        }
-
-        const newest = this.claims[this.claims.length - 1];
-        if (newest && newest.offer(ui)) {
-            this.lastTakenAt = Date.now();
-            return true;
-        }
-
-        this.queue(ui);
-        return true;
+    constructor(private readonly giveBack: (ui: UserInput) => void = () => undefined,
+                readonly takesText: boolean = false) {
     }
 
-    queue(ui: UserInput | null) {
-        if (!ui || this._disposed)
-            return;
-        const others = this.queued.filter(queued => queued !== ui && this.isFresh(queued));
-        this.queued = [...others, ui].sort((one, other) => one.sequence - other.sequence);
+    comesToTheTop(latestKey: number) {
+        if (!this.takesText)
+            this.changes(latestKey);
     }
 
-    get holdsWhatWasTypedAhead(): boolean {
-        return this.queued.some(ui => (isTyped(ui) || this.takesText) && this.isFresh(ui));
+    changes(latestKey: number) {
+        this.choicesCountAfter = latestKey;
     }
 
     open() {
         this.openedAt = Date.now();
     }
 
-    keepLetters() {
-        this.takesText = true;
+    observe(handler: (ui: UserInput) => void): DeregisterFunction {
+        this.observers.push(handler);
+        return () => removeArrayElement(this.observers, handler);
     }
 
-    takeQueuedAfter(sequence: number): UserInput[] {
-        const isLater = (queued: UserInput) => queued.sequence > sequence;
-        const later = this.queued.filter(isLater);
-        this.queued = this.queued.filter(queued => !isLater(queued));
-        return later;
+    show(ui: UserInput) {
+        for (const observer of [...this.observers])
+            observer(ui);
     }
 
-    takeKeysAfter(sequence: number): UserInput[] {
-        const isDue = (queued: UserInput) => isTyped(queued) && queued.sequence > sequence;
-        const keys = this.queued.filter(isDue);
-        this.queued = this.queued.filter(queued => !isDue(queued));
-        return keys;
+    tap(predicate: (ui: UserInput) => boolean, handler: (ui: UserInput) => void, after: number = NO_KEY_YET): DeregisterFunction {
+        const tap: InputTap = {after, predicate, handler};
+        this.taps.push(tap);
+        return () => removeArrayElement(this.taps, tap);
     }
 
-    takeQueuedLetter(): UserInput | null {
-        const letter = this.queued.find(queued => isLetter(queued) && this.isFresh(queued)) ?? null;
-        this.queued = this.queued.filter(queued => queued !== letter);
-        return letter;
+    wants(keys: UserInput[], isForEveryScreen: (ui: UserInput) => Wanted | null = () => null): Wanted | null {
+        if (this._disposed)
+            return null;
+        for (const ui of this.relevant(keys)) {
+            const wanted = isForEveryScreen(ui) ?? this.wantedByATap(ui) ?? this.wantedByAClaim(ui);
+            if (wanted || this.takesText)
+                return wanted;
+        }
+        return null;
     }
 
-    dropQueuedBefore(sequence: number) {
-        this.queued = this.queued.filter(queued => queued.sequence >= sequence);
+    relevant(keys: UserInput[], cutBy?: UserInput): UserInput[] {
+        const due = keys.filter((ui, i) => this.isFresh(ui, keys.slice(0, i)) && !this.wasChosenElsewhere(ui));
+        return due.filter((ui, i) => ui.sequence === cutBy?.sequence || !this.isSuperseded(ui, due.slice(i + 1)));
     }
 
-    takeEarliest(ui: UserInput): UserInput {
-        const waiting = this.queued.find(queued => this.isFresh(queued));
-        if (!waiting || waiting.sequence > ui.sequence)
-            return ui;
-        this.queue(ui);
-        this.dropOutdated();
-        return this.queued.shift()!;
+    lastChoiceBehindLetters(keys: UserInput[]): UserInput | null {
+        const firstLetter = keys.findIndex(isTyped);
+        if (this.takesText || firstLetter < 0)
+            return null;
+        return keys.slice(firstLetter).filter(ui => this.wasChosenElsewhere(ui)).at(-1) ?? null;
     }
 
-    takeQueuedMove(): UserInput | null {
-        this.dropOutdated();
-        return isMove(this.queued[0]) ? this.queued.shift()! : null;
+    offer(ui: UserInput) {
+        (this.wantedByATap(ui) ?? this.wantedByAClaim(ui))?.hand();
     }
 
-    carry(ui: UserInput | null) {
-        if (ui && !this._disposed)
-            this.carried = ui;
+    private wantedByATap(ui: UserInput): Wanted | null {
+        const tap = this.taps.filter(tap => ui.sequence > tap.after && tap.predicate(ui)).at(-1);
+        return tap ? {ui, isFinal: true, hand: () => tap.handler(ui)} : null;
     }
 
-    takeCarried(): UserInput | null {
-        const held = this.carried;
-        this.carried = null;
-        return held && this.isFresh(held) ? held : null;
+    private wantedByAClaim(ui: UserInput): Wanted | null {
+        const claim = this.claims.at(-1);
+        if (!claim || claim.isMet)
+            return null;
+        return {
+            ui, isFinal: false, hand: () => {
+                this.lastTakenAt = Date.now();
+                claim.meet(ui);
+            }
+        };
+    }
+
+    private wasChosenElsewhere(ui: UserInput): boolean {
+        return isChoice(ui) && ui.sequence <= this.choicesCountAfter;
+    }
+
+    private isSuperseded(ui: UserInput, later: UserInput[]): boolean {
+        if (!later.length || ui.kind !== "gesture" || isWayOut(ui) || isTyped(later[0]))
+            return false;
+        if (this.takesText)
+            return !isMove(ui) && !isMove(later[0]) && !isWayOut(later[0]);
+        return !(isMove(ui) && later.some(isTyped));
+    }
+
+    private isFresh(ui: UserInput, before: UserInput[]): boolean {
+        if (this.takesText && (this.openedAt === null || isTyped(ui) || isMove(ui) || before.some(isTyped)))
+            return true;
+        const waitedSince = isTyped(ui) ? Math.max(ui.origin, this.openedAt ?? Date.now())
+            : this.takesText ? Math.max(ui.origin, this.lastTakenAt, this.openedAt ?? 0) : ui.origin;
+        return Date.now() - waitedSince < INPUT_REPLAY_TTL_MS;
     }
 
     claim(): InputClaim {
@@ -158,20 +169,17 @@ export class InputChannel {
 
         if (this._disposed) {
             promise.reject(HALT_SENTINEL);
-            return {promise: promise, held: null, commit: () => undefined, abandon: () => undefined};
+            return {promise, held: null, commit: () => undefined, abandon: () => undefined};
         }
 
-        let held = this.takeQueued();
-        if (held)
-            promise.resolve(held);
-
+        let held: UserInput | null = null;
         const live: LiveClaim = {
-            offer: ui => {
-                if (held)
-                    return false;
+            get isMet() {
+                return !!held;
+            },
+            meet: ui => {
                 held = ui;
                 promise.resolve(ui);
-                return true;
             },
             halt: () => promise.reject(HALT_SENTINEL),
         };
@@ -185,54 +193,21 @@ export class InputChannel {
         };
 
         return {
-            promise: promise,
+            promise,
             get held() {
                 return held;
             },
             commit: () => void close(),
-            abandon: () => this.queue(close()),
+            abandon: () => {
+                const unused = close();
+                if (unused)
+                    this.giveBack(unused);
+            },
         };
-    }
-
-    tap(predicate: (ui: UserInput) => boolean, handler: (ui: UserInput) => void): DeregisterFunction {
-        const tap: InputTap = {predicate: predicate, handler: handler};
-        this.taps.push(tap);
-        return () => removeArrayElement(this.taps, tap);
-    }
-
-    observe(handler: (ui: UserInput) => void): DeregisterFunction {
-        this.observers.push(handler);
-        return () => removeArrayElement(this.observers, handler);
-    }
-
-    takeQueued(): UserInput | null {
-        this.dropOutdated();
-        const next = this.queued.shift() ?? null;
-        if (next)
-            this.lastTakenAt = Date.now();
-        return next;
-    }
-
-    private dropOutdated() {
-        this.queued = withoutSuperseded(this.queued.filter(queued => this.isFresh(queued)), this.takesText);
-    }
-
-    private followsALetter(ui: UserInput): boolean {
-        return this.queued.some(queued => isTyped(queued) && queued.sequence < ui.sequence);
-    }
-
-    private isFresh(ui: UserInput): boolean {
-        if (this.takesText && (this.openedAt === null || isTyped(ui) || isMove(ui) || this.followsALetter(ui)))
-            return true;
-        const waitedSince = isTyped(ui) ? Math.max(ui.origin, this.openedAt ?? Date.now())
-            : this.takesText ? Math.max(ui.origin, this.lastTakenAt, this.openedAt ?? 0) : ui.origin;
-        return Date.now() - waitedSince < INPUT_REPLAY_TTL_MS;
     }
 
     dispose() {
         this._disposed = true;
-        this.queued = [];
-        this.carried = null;
         this.taps = [];
         this.observers = [];
         const live = this.claims;

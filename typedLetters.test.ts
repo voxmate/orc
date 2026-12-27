@@ -1,15 +1,15 @@
 import {afterEach, beforeEach, expect, test, vi} from "vitest";
 
-const hoisted = vi.hoisted(() => {
+const hoisted = await vi.hoisted(async () => {
+    const {FakeKeys} = await import("./fakeKeys");
     const none = () => undefined;
+    const keys = new FakeKeys();
     const engine = {
-        lastSequence: 0,
-        returning: [] as any[],
-        deliver: none as (ui: any) => void,
+        keys,
+        deliver: (ui: any) => void keys.give(ui),
         say: none as (text: any) => any,
-        press: (char: string) => ({
-            kind: "keyPress", char, keyKind: 0, shift: false, isInterrupt: false, sequence: ++engine.lastSequence, origin: Date.now()
-        })
+        press: (char: string) => keys.make({kind: "keyPress", char, keyKind: 0, shift: false}),
+        swipe: (gesture: number) => keys.make({kind: "gesture", gesture, source: 0})
     };
     (globalThis as Record<string, unknown>)["localStorage"] = {getItem: () => null, setItem: none};
     (globalThis as Record<string, unknown>)["voxmate"] = {
@@ -18,15 +18,7 @@ const hoisted = vi.hoisted(() => {
         settings: {getVoxmateSettings: async () => ({})},
         events: {subscribe: () => none},
         input: {
-            subscribe: (handler: (ui: any) => void) => {
-                engine.deliver = handler;
-                return none;
-            },
-            rejectKey: (char: string) => {
-                const returning = engine.press(char);
-                engine.returning.push(returning);
-                return returning.sequence;
-            },
+            ...keys.calls,
             setVoiceInputMode: none,
             setGestureScopingIntent: none,
             setCommandScopingIntent: none,
@@ -38,14 +30,13 @@ const hoisted = vi.hoisted(() => {
     return engine;
 });
 
-import {Gesture, type UserInput} from "@voxmate/voxmate";
+import {Gesture} from "@voxmate/voxmate";
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {Activity, Orchestrator} from "./orc";
 import {flushMicrotasks} from "./testHelpers";
 
 let typed = "";
 let interruptWith: (ui: any) => void = () => undefined;
-let cutShort: (ui: any) => void = () => undefined;
 
 class TopActivityOrchestrator extends Orchestrator {
     private turn: any;
@@ -106,11 +97,6 @@ async function settle() {
         await flushMicrotasks();
 }
 
-async function bringBack() {
-    hoisted.returning.splice(0).forEach(ui => hoisted.deliver(ui));
-    await settle();
-}
-
 async function open(activity: new () => Activity<void>) {
     void new TopActivityOrchestrator().start(activity).catch(() => undefined);
     await settle();
@@ -118,14 +104,13 @@ async function open(activity: new () => Activity<void>) {
 
 beforeEach(() => {
     typed = "";
-    hoisted.returning.length = 0;
     hoisted.say = () => {
         const playing = new ControllablePromise<any>();
         interruptWith = ui => {
-            playing.resolve({interrupted: true, interruptionInput: {...ui, isInterrupt: true}});
-            hoisted.deliver({...ui, isInterrupt: true});
+            hoisted.keys.add(ui);
+            playing.resolve({interrupted: true, interruptionInput: ui});
+            hoisted.keys.tell();
         };
-        cutShort = ui => playing.resolve({interrupted: true, interruptionInput: {...ui, isInterrupt: true}});
         return Object.assign(playing, {cancel: () => undefined});
     };
 });
@@ -135,23 +120,21 @@ afterEach(async () => {
         Orchestrator.global.getTopActivity()?.end();
         await settle();
     }
+    hoisted.keys.reset();
 });
 
 for (const field of [FieldWithHint, FieldAfterRemark]) {
 
-    test(`letters typed over a sentence stay in order, however late the first one returns (${field.name})`, async () => {
+    test(`letters typed over a sentence stay in order (${field.name})`, async () => {
         await open(field);
         const [e, l, secondL, o] = [..."ello"].map(hoisted.press);
 
-        hoisted.deliver(l);
         interruptWith(e);
+        hoisted.deliver(l);
         await settle();
         hoisted.deliver(secondL);
         hoisted.deliver(o);
         await settle();
-        expect(typed).toBe("");
-
-        await bringBack();
         expect(typed).toBe("ello");
     });
 }
@@ -160,29 +143,23 @@ test("a letter that waits goes before the one that interrupts the next sentence"
     await open(FieldThatSpeaksFirst);
     interruptWith(hoisted.press("a"));
     await settle();
-    await bringBack();
 
     interruptWith(hoisted.press("b"));
     await settle();
     expect(typed).toBe("ab");
 });
 
-test("a letter that interrupts a sentence does not overtake those still on their way", async () => {
+test("a letter that interrupts a sentence does not overtake those that wait", async () => {
     await open(FieldWithHint);
     const [a, b, c] = [..."abc"].map(hoisted.press);
-    cutShort(c);
+    hoisted.deliver(a);
+    hoisted.deliver(b);
+    interruptWith(c);
     await settle();
-    await bringBack();
-    for (const ui of [a, b, {...c, isInterrupt: true}]) {
-        hoisted.deliver(ui);
-        await settle();
-    }
-    await bringBack();
     expect(typed).toBe("abc");
 });
 
-test.each([["soon", 0], ["late", 1_000]])("a swipe that interrupts a sentence does not overtake a letter that arrives %s", async (_, delayMs) => {
-    vi.useFakeTimers();
+test("a swipe that interrupts a sentence does not overtake a letter that waits", async () => {
     const heard: string[] = [];
     const hear = (ui: any) => ui && heard.push(ui.kind === "keyPress" ? ui.char : "swipe");
     await open(class extends Activity<void> {
@@ -192,81 +169,28 @@ test.each([["soon", 0], ["late", 1_000]])("a swipe that interrupts a sentence do
                 hear(await this.get());
         }
     });
-    const letter = hoisted.press("a");
-    const swipe = {...hoisted.press(""), kind: "gesture", gesture: Gesture.Down};
-    cutShort(swipe);
-    await vi.advanceTimersByTimeAsync(delayMs);
+    hoisted.deliver(hoisted.press("a"));
+    await settle();
     expect(heard).toEqual([]);
 
-    hoisted.deliver(letter);
-    hoisted.deliver({...swipe, isInterrupt: true});
+    interruptWith(hoisted.swipe(Gesture.Down));
     await settle();
     expect(heard).toEqual(["a", "swipe"]);
-    vi.useRealTimers();
 });
 
-test("what was typed before another voxlet opened never lands in the next field", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(10_000);
-    await open(FieldWithHint);
-    const [a, b] = [..."ab"].map(hoisted.press);
-    interruptWith(a);
-    await settle();
-
-    vi.setSystemTime(20_000);
-    Orchestrator.global!.forgetInputFromBefore();
-    hoisted.deliver(b);
-    await bringBack();
-    hoisted.deliver(hoisted.press("c"));
-    await settle();
-    expect(typed).toBe("c");
-
-    vi.setSystemTime(5_000);
-    hoisted.deliver(hoisted.press("d"));
-    await settle();
-    expect(typed).toBe("cd");
-    vi.useRealTimers();
-});
-
-test("what was typed after another voxlet had closed is kept, however late that is known", async () => {
-    const [before, after, later] = [..."abc"].map(hoisted.press);
-    const isInFrontAgain = new ControllablePromise<void>();
-    await open(class extends Field {
-        protected override async run(): Promise<void> {
-            await this.race(isInFrontAgain);
-            this.orchestrator.forgetInputFromBefore(after.sequence);
-            await super.run();
-        }
-    });
-    hoisted.deliver(before);
-    hoisted.deliver(after);
-    await settle();
-    isInFrontAgain.resolve();
-    hoisted.deliver(later);
-    await settle();
-
-    expect(typed).toBe("bc");
-});
-
-for (const [closesWith, reported] of [["a swipe", true], ["a letter", false]] as const) {
-    test(`a voxlet that closes with ${closesWith} ${reported ? "tells" : "doesn't tell"} which input was its last`, async () => {
-        const stop = vi.fn();
-        const input = (globalThis as any).voxmate.input;
-        const subscribe = input.subscribe;
-        input.subscribe = (handler: (ui: any) => void) => (subscribe(handler), stop);
+for (const [closesWith, make] of [["a swipe", () => hoisted.swipe(Gesture.Down)], ["a letter", () => hoisted.press("a")]] as const)
+    test(`a voxlet that closes with ${closesWith} leaves everything after it unread`, async () => {
         await open(class extends Activity<void> {
             protected override async run(): Promise<void> {
                 await this.get();
             }
         });
-        input.subscribe = subscribe;
-        const last = {...hoisted.press("a"), ...(reported ? {kind: "gesture", gesture: 99} : {})};
-        hoisted.deliver(last);
-        hoisted.deliver(hoisted.press("b"));
+        hoisted.deliver(make());
+        const next = hoisted.press("b");
+        hoisted.deliver(next);
         await settle();
-        expect(stop.mock.calls).toEqual([[reported ? last.sequence : undefined]]);
+        expect(hoisted.keys.unread).toEqual([next]);
     });
-}
 
 test("somebody who is already typing gets no hint", async () => {
     const said = vi.fn(hoisted.say);
@@ -274,9 +198,8 @@ test("somebody who is already typing gets no hint", async () => {
     const letters = [..."ab"].map(hoisted.press);
     await open(class extends Activity<void> {
         protected override async run(): Promise<void> {
-            const field = new FieldWithHint();
-            letters.forEach(ui => field.input(ui));
-            await this.exec(field);
+            letters.forEach(hoisted.deliver);
+            await this.exec(new FieldWithHint());
         }
     });
 
@@ -288,7 +211,7 @@ test("somebody who has already sent a field gets no hint, and the tap counts", a
     const said = vi.fn(hoisted.say);
     hoisted.say = said;
     let taken: unknown;
-    const tap = {kind: "gesture", gesture: Gesture.DoubleTap, source: 0, isInterrupt: false, sequence: ++hoisted.lastSequence, origin: Date.now()};
+    const tap = hoisted.swipe(Gesture.DoubleTap);
     await open(class extends Activity<void> {
         protected override async run(): Promise<void> {
             const field = new class extends Activity<void> {
@@ -304,7 +227,7 @@ test("somebody who has already sent a field gets no hint, and the tap counts", a
                     taken = await this.get();
                 }
             };
-            field.input(tap as UserInput);
+            hoisted.deliver(tap);
             await this.exec(field);
         }
     });
@@ -339,7 +262,7 @@ test("a tap that arrives while the hint is read counts, and the rest of the hint
     });
     expect(said).toEqual(["Type something"]);
 
-    hoisted.deliver({...hoisted.press(""), kind: "gesture", gesture: Gesture.DoubleTap});
+    hoisted.deliver(hoisted.swipe(Gesture.DoubleTap));
     await vi.advanceTimersByTimeAsync(10_000);
     endLine();
     await settle();
@@ -348,7 +271,7 @@ test("a tap that arrives while the hint is read counts, and the rest of the hint
     vi.useRealTimers();
 });
 
-test("the next letter brings back one that the engine never returned", async () => {
+test("a letter typed over the hint goes before the next one", async () => {
     await open(FieldWithHint);
     interruptWith(hoisted.press("a"));
     await settle();

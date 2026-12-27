@@ -38,9 +38,8 @@ function command(transcript: string): UserInput {
 class RejectionSink {
     readonly received: UserInput[] = [];
 
-    input(ui: UserInput): boolean {
+    offer(ui: UserInput) {
         this.received.push(ui);
-        return true;
     }
 }
 
@@ -94,7 +93,7 @@ beforeEach(() => {
     hoisted.sounds.length = 0;
 });
 
-Object.defineProperty(PickOneActivity.prototype, "orchestrator", {value: {everythingHandedBack: async () => undefined}});
+Object.defineProperty(PickOneActivity.prototype, "orchestrator", {value: {readOn: () => undefined, waitingFor: () => []}});
 
 describe("picker rejection forwarding", () => {
 

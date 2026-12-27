@@ -2,42 +2,39 @@ import {afterEach, beforeEach, describe, expect, test, vi} from "vitest";
 
 const DOUBLE_TAP = "tap", DOWN = "down", LEFT = "left", RIGHT = "right";
 
-const hoisted = vi.hoisted(() => {
+const hoisted = await vi.hoisted(async () => {
+    const {FakeKeys} = await import("./fakeKeys");
     const none = () => undefined;
 
-    type Input = {kind: string, sequence: number, origin: number, isInterrupt: boolean, char?: string, gesture?: number};
+    type Input = {kind: string, sequence: number, char?: string, gesture?: number};
     type Field = {text: string, sentWith: number | null, after: Input[]};
-    type Request = {payload: any, lettersAfter: number, finish: (result: object) => void};
+    type Request = {payload: any, finish: (result: object) => void};
 
     const isLetter = (ui: Input) => ui.kind === "keyPress";
+    const keys = new FakeKeys();
 
     const engine = {
         gestures: {} as Record<string, number>,
         lineMs: 2_000,
-        lastSequence: 0,
-        subscriber: none as (ui: any) => void,
         playing: null as {resolve: (result: object) => void} | null,
         spoken: [] as string[],
-        givenToTheForm: [] as Input[],
-        returning: [] as Input[],
         request: null as Request | null,
         field: null as Field | null,
 
-        reset: () => Object.assign(engine, {playing: null, spoken: [], givenToTheForm: [], returning: [], request: null, field: null}),
+        reset: () => {
+            keys.reset();
+            Object.assign(engine, {playing: null, spoken: [], request: null, field: null});
+        },
 
-        make: (key: string): Input => ({
-            ...(engine.gestures[key] === undefined ? {kind: "keyPress", char: key, keyKind: 0, shift: false}
-                : {kind: "gesture", gesture: engine.gestures[key], source: 0}),
-            isInterrupt: false, sequence: ++engine.lastSequence, origin: Date.now()
-        }),
-
-        arrive: (ui: Input) => {
+        arrive: (key: string) => {
+            const ui = keys.make(engine.gestures[key] === undefined ? {kind: "keyPress", char: key, keyKind: 0, shift: false}
+                : {kind: "gesture", gesture: engine.gestures[key], source: 0});
             if (engine.field) return engine.giveToTheField(ui);
-            engine.givenToTheForm.push(ui);
+            keys.add(ui);
             const playing = engine.playing;
             engine.playing = null;
-            playing?.resolve({interrupted: true, interruptionInput: {...ui, isInterrupt: true}});
-            engine.subscriber({...ui, isInterrupt: !!playing});
+            playing?.resolve({interrupted: true, interruptionInput: ui});
+            keys.tell();
         },
 
         giveToTheField: (ui: Input) => {
@@ -48,14 +45,10 @@ const hoisted = vi.hoisted(() => {
         },
 
         openTheField: () => {
-            const {payload, lettersAfter} = engine.request!;
+            const {payload} = engine.request!;
             const {initialText, initial, typed} = payload.config ?? payload;
-            const wasTyping = engine.givenToTheForm.some(ui => ui.sequence === lettersAfter && isLetter(ui));
-            const later = engine.givenToTheForm.filter(ui => ui.sequence > lettersAfter);
-            const firstLetter = later.findIndex(isLetter);
-            engine.givenToTheForm = [];
             engine.field = {text: (initialText ?? initial ?? "") + (typed?.char ?? ""), sentWith: null, after: []};
-            later.filter((_, i) => wasTyping || firstLetter >= 0 && i >= firstLetter).forEach(engine.giveToTheField);
+            keys.goOnInAnother().forEach(engine.giveToTheField);
         },
 
         closeTheField: () => {
@@ -63,28 +56,10 @@ const hoisted = vi.hoisted(() => {
             const {finish} = engine.request!;
             const firstLetter = after.findIndex(isLetter);
             const isAChoice = (ui: Input) => ui.gesture === engine.gestures["tap"] || ui.gesture === engine.gestures["right"];
-            const handedOver = after.filter((ui, i) => !isAChoice(ui) || firstLetter >= 0 && i > firstLetter);
             engine.field = null;
             engine.request = null;
-            finish({
-                timeTaken: 1, code: 0, data: text,
-                ownInputsFrom: handedOver[0]?.sequence ?? engine.lastSequence + 1,
-                handedOverUpTo: handedOver.at(-1)?.sequence ?? null
-            });
-            for (const ui of handedOver)
-                setTimeout(() => engine.arriveAgain(ui), 0);
-        },
-
-        arriveAgain: (ui: Input) => {
-            if (engine.field) return engine.giveToTheField(ui);
-            engine.givenToTheForm.push(ui);
-            engine.subscriber({...ui, isInterrupt: false, origin: Date.now()});
-        },
-
-        comesBack: (fields: object) => {
-            const returning = {...fields, isInterrupt: false, sequence: ++engine.lastSequence, origin: Date.now()} as Input;
-            engine.returning.push(returning);
-            return returning.sequence;
+            keys.comeBack(after.filter((ui, i) => !isAChoice(ui) || firstLetter >= 0 && i > firstLetter) as any);
+            finish({timeTaken: 1, code: 0, data: text});
         }
     };
 
@@ -93,22 +68,18 @@ const hoisted = vi.hoisted(() => {
         environment: {info: () => ({device: {platform: "simulator"}, features: ["beta-update-6"]})},
         system: {
             telemetry: {error: none},
-            goto: (_ident: string, payload: any, _version: number, lettersAfter: number) => {
+            goto: (_ident: string, payload: any) => {
+                keys.leave();
                 let finish: (result: object) => void = none;
                 const closing = new Promise(resolve => finish = resolve);
-                engine.request = {payload, lettersAfter, finish};
+                engine.request = {payload, finish};
                 return Object.assign(closing, {cancel: none});
             }
         },
         settings: {getVoxmateSettings: async () => ({enableHapticFeedbackOnMenuOptions: false})},
         events: {subscribe: () => none},
         input: {
-            subscribe: (handler: (ui: any) => void) => {
-                engine.subscriber = handler;
-                return none;
-            },
-            rejectKey: (char: string) => engine.comesBack({kind: "keyPress", char, keyKind: 0, shift: false}),
-            rejectGesture: (gesture: number) => engine.comesBack({kind: "gesture", gesture, source: 0}),
+            ...keys.calls,
             setVoiceInputMode: none,
             setGestureScopingIntent: none,
             setCommandScopingIntent: none,
@@ -178,10 +149,6 @@ function everyOrderOf(keys: string[], field = 0, after = 0): number[][] {
 
 async function pass(ms: number) {
     await vi.advanceTimersByTimeAsync(ms);
-    for (let ui = hoisted.returning.shift(); ui; ui = hoisted.returning.shift()) {
-        hoisted.subscriber(ui);
-        await vi.advanceTimersByTimeAsync(0);
-    }
 }
 
 async function until(what: string, isSo: () => boolean) {
@@ -204,7 +171,7 @@ async function closeTheField() {
 }
 
 async function press(key: string, thenWaits = false) {
-    hoisted.arrive(hoisted.make(key));
+    hoisted.arrive(key);
     await pass(thenWaits ? EVERYTHING_READ_MS : 0);
 }
 

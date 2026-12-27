@@ -1,6 +1,8 @@
 import {afterAll, afterEach, beforeEach, describe, expect, test, vi} from "vitest";
 
-const hoisted = vi.hoisted(() => {
+const hoisted = await vi.hoisted(async () => {
+    const {FakeKeys} = await import("./fakeKeys");
+    const keys = new FakeKeys();
     const globals = globalThis as Record<string, unknown>;
     const hadVoxmate = Object.prototype.hasOwnProperty.call(globals, "voxmate");
     const previousVoxmate = globals["voxmate"];
@@ -18,6 +20,7 @@ const hoisted = vi.hoisted(() => {
             }
         },
         input: {
+            ...keys.calls,
             setVoiceInputMode() {
             }
         },
@@ -36,6 +39,7 @@ const hoisted = vi.hoisted(() => {
     };
     globals["voxmate"] = voxmate;
     return {
+        keys,
         grounded,
         telemetryError,
         restoreGlobal: () => {
@@ -47,10 +51,22 @@ const hoisted = vi.hoisted(() => {
     };
 });
 
+import type {UserInput} from "@voxmate/voxmate";
 import {ControllablePromise} from "@voxmate/voxmate/utility/common";
 import {Activity, CascadeEnd, IntrinsicError, isAiRefused, isMissingPermission, Orchestrator, ThunkActivity} from "./orc";
 import {RollActivity} from "./RollActivity";
 import {flushMicrotasks} from "./testHelpers";
+
+class KeyReader extends Orchestrator {
+
+    top: Activity | null = null;
+
+    override getTopActivity(): Activity | null {
+        return this.top;
+    }
+}
+
+const reader = new KeyReader();
 
 class DetachedActivity extends ThunkActivity {
 
@@ -60,7 +76,21 @@ class DetachedActivity extends ThunkActivity {
 
     private context: any = null;
 
+    input(ui: UserInput) {
+        reader.top = this;
+        hoisted.keys.add(ui);
+        reader.readOn();
+    }
+
     private readonly stubOrchestrator = {
+        readOn: () => {
+            reader.top ??= this.contextActivity ?? this;
+            reader.readOn();
+        },
+        read: (ui: UserInput) => reader.read(ui),
+        putBack: (ui: UserInput) => reader.putBack(ui),
+        skipWith: (ui: UserInput) => reader.skipWith(ui),
+        takeWhatSkips: () => reader.takeWhatSkips(),
         getContext: () => this.context ?? {activity: this.contextActivity ?? this},
         wrap: async (context: any, fn: () => Promise<any>) => {
             const previous = this.context;
@@ -72,7 +102,6 @@ class DetachedActivity extends ThunkActivity {
             }
         },
         isAttached: () => false,
-        markUsed: () => undefined,
     };
 
     override get orchestrator(): Orchestrator {
@@ -127,6 +156,8 @@ function orchestratorOver(activity: Activity, stack: Activity[] = []): Orchestra
 beforeEach(() => {
     hoisted.grounded.length = 0;
     hoisted.telemetryError.mockClear();
+    hoisted.keys.reset();
+    reader.top = null;
 });
 
 afterEach(() => {
@@ -169,7 +200,7 @@ describe("halt sealing", () => {
         haltSentinelOf(activity);
 
         expect(activity.ended).toBe(true);
-        expect(activity.input({kind: "gesture", origin: Date.now()} as any)).toBe(false);
+        expect(activity._keys.wants([gesture(1)])).toBeNull();
     });
 
     test("unwraps a promise that lands while the halt is still unwinding", async () => {
@@ -543,6 +574,7 @@ describe("delay inside a live say-group", () => {
     test("a carried interrupt barges the group once and is not replayed afterwards", async () => {
         const a = isolatedActivity();
         const ui = gesture(1);
+        a.input(ui);
         a.setInterrupt(ui);
 
         const barged = track(a.asSayGroup(async () => {
@@ -882,18 +914,6 @@ describe("RollActivity.goto", () => {
     test("returns undefined cleanly when consent is denied instead of crashing the caller", async () => {
         system.goto = vi.fn().mockRejectedValue(new IntrinsicError("CONSENT_DENIED"));
         await expect(new ProbeRollActivity().launch("github.com/voxmate/voxlets/radio")).resolves.toBeUndefined();
-    });
-
-    test("hands every input after the last one that was used to the voxlet that opens", async () => {
-        system.goto = vi.fn().mockResolvedValue({code: 0, data: "done"});
-        const activity = new ProbeRollActivity();
-        for (const {sequence} of [gesture(7), gesture(5)])
-            orc.markUsed(gesture(sequence));
-        await activity.launch("editor");
-        orc.leaveUnused(gesture(7));
-        await activity.launch("dialpad");
-
-        expect(system.goto.mock.calls).toEqual([["editor", undefined, undefined, 7], ["dialpad", undefined, undefined, 6]]);
     });
 });
 
