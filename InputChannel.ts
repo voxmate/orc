@@ -105,10 +105,10 @@ export class InputChannel {
         return () => removeArrayElement(this.taps, tap);
     }
 
-    wants(keys: UserInput[], seenUpTo: number = Infinity, isForEveryScreen: (ui: UserInput) => Wanted | null = () => null): Wanted | null {
+    wants(keys: UserInput[], isNew: (ui: UserInput) => boolean = () => false, isForEveryScreen: (ui: UserInput) => Wanted | null = () => null): Wanted | null {
         if (this._disposed)
             return null;
-        for (const ui of this.relevant(keys, seenUpTo)) {
+        for (const ui of this.relevant(keys, isNew)) {
             const wanted = isForEveryScreen(ui) ?? this.wantedByATap(ui) ?? this.wantedByAClaim(ui);
             if (wanted || this.takesText)
                 return wanted;
@@ -116,9 +116,9 @@ export class InputChannel {
         return null;
     }
 
-    relevant(all: UserInput[], seenUpTo: number = Infinity, cutBy?: UserInput): UserInput[] {
+    relevant(all: UserInput[], isNewKey: (ui: UserInput) => boolean, cutBy?: UserInput): UserInput[] {
         const keys = all.filter((ui, i) => !isPoke(ui) || i === all.length - 1);
-        const isNew = (ui: UserInput) => ui.sequence > seenUpTo || ui.sequence === cutBy?.sequence;
+        const isNew = (ui: UserInput) => isNewKey(ui) || ui.sequence === cutBy?.sequence;
         const due = keys.filter((ui, i) => (isNew(ui) || this.isFresh(ui, keys.slice(0, i), keys.slice(i + 1))) && !this.wasChosenElsewhere(ui));
         return due.filter((ui, i) => isNew(ui) || !this.isSuperseded(ui, due.slice(i + 1).filter(later => !isPoke(later))));
     }

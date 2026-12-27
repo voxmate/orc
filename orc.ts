@@ -303,6 +303,7 @@ export class Orchestrator {
     private _lookAgain: DeregisterFunction | null = null;
     private _latestShown = NO_KEY_YET;
     private _seenUpTo = NO_KEY_YET;
+    private _putBackSince: number | null = null;
     private _handedOn: {sequence: number, at: number} | null = null;
     private _lastReadAt = 0;
     private _skips: number | null = null;
@@ -451,19 +452,23 @@ export class Orchestrator {
             return;
         const cutsShort = this.newKeyThatCutsALineShort();
         this._seenUpTo = this._latestShown;
+        this._putBackSince = null;
         if (cutsShort)
             this._cutLine?.(cutsShort);
     }
 
-    private get notNewUpTo(): number {
-        const {sequence, at} = this._handedOn ?? {sequence: NO_KEY_YET, at: 0};
-        const isStillNew = Date.now() - at < INPUT_REPLAY_TTL_MS && voxmate.input.keys().some(ui => ui.sequence === sequence);
-        return isStillNew ? Math.min(this._seenUpTo, sequence - 1) : this._seenUpTo;
+    private whatIsNewIn(keys: UserInput[]): (ui: UserInput) => boolean {
+        const handedOn = this._handedOn;
+        const isStillNew = !!handedOn && Date.now() - handedOn.at < INPUT_REPLAY_TTL_MS && keys.some(ui => ui.sequence === handedOn.sequence);
+        return ui => ui.sequence > this._seenUpTo
+            || this._putBackSince !== null && ui.sequence >= this._putBackSince
+            || isStillNew && ui.sequence >= handedOn.sequence;
     }
 
     private newKeyThatCutsALineShort(): UserInput | undefined {
-        const keys = this.getTopActivity()?._keys;
-        return voxmate.input.keys().find(ui => ui.sequence > this.notNewUpTo && this.cutsALineShort(ui) && !!keys?.mayCutALine(ui));
+        const screen = this.getTopActivity()?._keys;
+        const keys = voxmate.input.keys(), isNew = this.whatIsNewIn(keys);
+        return keys.find(ui => isNew(ui) && this.cutsALineShort(ui) && !!screen?.mayCutALine(ui));
     }
 
     private cutsALineShort(ui: UserInput): boolean {
@@ -524,7 +529,7 @@ export class Orchestrator {
         if (isAsking)
             this.strikeWhatChoosesUnheard(top);
         const keys = voxmate.input.keys();
-        const wanted = top._keys.wants(keys, this.notNewUpTo, ui => isAtRest || isAsking ? this.wantedByEveryScreen(ui) : null)
+        const wanted = top._keys.wants(keys, this.whatIsNewIn(keys), ui => isAtRest || isAsking ? this.wantedByEveryScreen(ui) : null)
             ?? (isAtRest ? this.wayOutThatWaitedTooLong(keys) : null);
         if (!wanted)
             return false;
@@ -560,7 +565,8 @@ export class Orchestrator {
     }
 
     waitingFor(screen: Activity): UserInput[] {
-        return screen._keys.relevant(voxmate.input.keys(), this.notNewUpTo);
+        const keys = voxmate.input.keys();
+        return screen._keys.relevant(keys, this.whatIsNewIn(keys));
     }
 
     strikeWhatChoosesUnheard(screen: Activity) {
@@ -582,7 +588,8 @@ export class Orchestrator {
     putBack(ui: UserInput) {
         if (this._usedForGood.has(ui.sequence))
             return;
-        this._seenUpTo = Math.min(this._seenUpTo, ui.sequence - 1);
+        if (this._putBackSince === null || ui.sequence < this._putBackSince)
+            this._putBackSince = ui.sequence;
         voxmate.input.putBack(ui.sequence);
     }
 
@@ -609,7 +616,8 @@ export class Orchestrator {
 
     takeWhatCutALineShort(cutBy: UserInput): UserInput | null {
         const top = this.getTopActivity();
-        const ui = top?._keys.relevant(voxmate.input.keys(), this.notNewUpTo, cutBy)[0];
+        const keys = voxmate.input.keys();
+        const ui = top?._keys.relevant(keys, this.whatIsNewIn(keys), cutBy)[0];
         if (!ui)
             return null;
         this.read(ui);
@@ -618,7 +626,8 @@ export class Orchestrator {
 
     private strikeWhatWaitedTooLong() {
         const latest = Date.now() - LONGEST_WAIT_OF_LETTERS_MS;
-        const old = lastOf(voxmate.input.keys().filter(ui => ui.sequence <= this._seenUpTo && Math.max(ui.origin, this._lastReadAt) < latest));
+        const keys = voxmate.input.keys(), isNew = this.whatIsNewIn(keys);
+        const old = lastOf(keys.filter(ui => !isNew(ui) && Math.max(ui.origin, this._lastReadAt) < latest));
         if (old)
             this.read(old);
     }
