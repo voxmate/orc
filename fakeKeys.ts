@@ -68,7 +68,7 @@ export class FakeKeys {
 
     leave() {
         this.isAway = true;
-        this.wasTyping = isTyped(this.entries.filter(entry => entry.isRead).at(-1)?.ui);
+        this.wasTyping = isTyped(this.entries.filter(entry => entry.isRead).pop()?.ui);
         this.entries = this.entries.filter(entry => !entry.isRead);
     }
 

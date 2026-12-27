@@ -52,8 +52,9 @@ export function isLetter(ui: UserInput | null | undefined): boolean {
     return ui?.kind === "keyPress" && ui.keyKind === KeyKind.Regular;
 }
 
+export const lastOf = <T>(list: T[]): T | undefined => list[list.length - 1];
 export const isMove = (ui: UserInput | undefined) => isOneOf(MOVES, ui);
-export const isChoice = (ui: UserInput | undefined) => isOneOf(CHOICES, ui);
+export const isChoice = (ui: UserInput | undefined) => ui?.kind === "object" || isOneOf(CHOICES, ui);
 export const isWayOut = (ui: UserInput | undefined) => isOneOf(WAYS_OUT, ui);
 
 export class InputChannel {
@@ -116,14 +117,14 @@ export class InputChannel {
     }
 
     get isAsking(): boolean {
-        return this.claims.at(-1)?.isMet === false;
+        return lastOf(this.claims)?.isMet === false;
     }
 
     lastChoiceBehindLetters(keys: UserInput[]): UserInput | null {
         const firstLetter = keys.findIndex(isTyped);
         if (this.takesText || firstLetter < 0)
             return null;
-        return keys.slice(firstLetter).filter(ui => this.wasChosenElsewhere(ui)).at(-1) ?? null;
+        return lastOf(keys.slice(firstLetter).filter(ui => this.wasChosenElsewhere(ui))) ?? null;
     }
 
     offer(ui: UserInput) {
@@ -131,12 +132,12 @@ export class InputChannel {
     }
 
     private wantedByATap(ui: UserInput): Wanted | null {
-        const tap = this.taps.filter(tap => ui.sequence > tap.after && tap.predicate(ui)).at(-1);
+        const tap = lastOf(this.taps.filter(tap => ui.sequence > tap.after && tap.predicate(ui)));
         return tap ? {ui, isFinal: true, hand: () => tap.handler(ui)} : null;
     }
 
     private wantedByAClaim(ui: UserInput): Wanted | null {
-        const claim = this.claims.at(-1);
+        const claim = lastOf(this.claims);
         if (!claim || claim.isMet)
             return null;
         return {

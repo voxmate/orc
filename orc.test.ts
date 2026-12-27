@@ -143,6 +143,10 @@ function gesture(sequence: number): any {
     return {sequence: sequence, isInterrupt: false, kind: "gesture", origin: Date.now()};
 }
 
+function letter(sequence: number): any {
+    return {...gesture(sequence), kind: "keyPress", char: "a", keyKind: 0};
+}
+
 function linkOf(activity: Activity, stack: Activity[] = []) {
     return {previous: null, activity: activity, stack: stack};
 }
@@ -330,8 +334,8 @@ describe("dual-lane input leases", () => {
         const context = isolatedActivity();
         const listener = isolatedActivity(context);
 
-        const forContext = gesture(1);
-        const forListener = gesture(2);
+        const forContext = letter(1);
+        const forListener = letter(2);
         context.input(forContext);
         listener.input(forListener);
 
