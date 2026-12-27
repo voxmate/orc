@@ -195,3 +195,19 @@ test("swipes made while a field closed all count, and the place before them isn'
 
     expect(hoisted.spoken).toEqual(["Third"]);
 });
+
+for (const [when, arrivesFirst] of [["before the field opened", false], ["while the field was in front", true]] as const)
+    test(`a swipe that arrived here ${when} and is handed back counts once`, async () => {
+        await open(Fields);
+        await vi.advanceTimersByTimeAsync(10_000);
+        const [right, down] = [Gesture.Right, Gesture.Down].map(hoisted.swipe);
+        hoisted.spoken.length = 0;
+        hoisted.deliver(right);
+        if (!arrivesFirst) hoisted.subscriber(down);
+        await vi.advanceTimersByTimeAsync(300);
+        if (arrivesFirst) hoisted.subscriber(down);
+
+        hoisted.closeField([down]);
+        await vi.advanceTimersByTimeAsync(300);
+        expect(hoisted.spoken).toEqual(["Second"]);
+    });

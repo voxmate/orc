@@ -581,7 +581,9 @@ export abstract class RollActivity<T = any> extends Activity<T> {
     private async leaveFor(ident: string, payload?: any, version?: number): Promise<IVoxletExecutionResult> {
         let result: IVoxletExecutionResult | undefined;
         try {
-            result = await this.wrap(voxmate.system.goto(ident, payload, version, this.orchestrator.lastUsedInput));
+            const opening = voxmate.system.goto(ident, payload, version, this.orchestrator.lastUsedInput);
+            this.orchestrator.goBehindAnotherVoxlet();
+            result = await this.wrap(opening);
             return result;
         } finally {
             this.orchestrator.forgetInputFromBefore(result?.ownInputsFrom ?? undefined, result?.handedOverUpTo ?? undefined);

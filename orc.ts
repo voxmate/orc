@@ -307,6 +307,7 @@ export class Orchestrator {
     private _inFrontAgainAt = 0;
     private _ownInputsFrom = Infinity;
     private _handedOverUpTo = NO_INPUT_YET;
+    private _isBehindAnotherVoxlet = false;
     private readonly _takeTheirPlaceWhenTheyArrive = new Set<number>();
     private _arrival = new ControllablePromise<void>();
 
@@ -454,6 +455,9 @@ export class Orchestrator {
         if (this._takeTheirPlaceWhenTheyArrive.delete(ui.sequence))
             ui = {...ui, isInterrupt: false};
 
+        if (this._isBehindAnotherVoxlet)
+            return;
+
         if (!ui.isInterrupt)
             await Promise.all(this.inputsDueAt(ui).filter(due => !this.isFromBefore(due)).map(due => this.route(due)));
 
@@ -515,13 +519,19 @@ export class Orchestrator {
         this._returnsAs.add(returnsAs);
     }
 
+    goBehindAnotherVoxlet() {
+        this._isBehindAnotherVoxlet = true;
+    }
+
     forgetInputFromBefore(ownInputsFrom: number = Infinity, handedOverUpTo: number = NO_INPUT_YET) {
+        this._isBehindAnotherVoxlet = false;
         this._inFrontAgainAt = Date.now();
         this._ownInputsFrom = ownInputsFrom;
         this._handedOverUpTo = handedOverUpTo;
+        this._latestArrival = Math.min(this._latestArrival, ownInputsFrom - 1);
         this._returning.length = 0;
         this._returnsAs.clear();
-        this.getTopActivity()?.dropInputsBefore(ownInputsFrom);
+        this.getTopActivity()?.dropInputsBefore(Math.max(ownInputsFrom, handedOverUpTo + 1));
     }
 
     private isFromBefore(ui: UserInput): boolean {

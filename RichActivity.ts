@@ -252,6 +252,7 @@ class FormActivity extends RollActivity {
             const dex = await this.roll();
 
             const options: RolodexEntryBuilder[] = [];
+            const fieldAt = (position: number): string | undefined => fields[options.indexOf(dex.getStep(position)!)];
 
             for (let i = 0; i < fields.length; i++) {
 
@@ -259,8 +260,6 @@ class FormActivity extends RollActivity {
                 const spec = this.form.fields[field];
 
                 const option = dex.add(async () => {
-
-                    this.currentField = field;
 
                     const value = this.responses[field];
                     const validation = this.validateField(field);
@@ -420,7 +419,8 @@ class FormActivity extends RollActivity {
 
             try {
                 return await dex.run({
-                    throwRejectedInput: true
+                    throwRejectedInput: true,
+                    notifyMove: position => this.currentField = fieldAt(position) ?? this.currentField
                 });
             } catch (e) {
                 if (this.isFlowControl(e))
