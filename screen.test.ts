@@ -86,9 +86,8 @@ const phone = await vi.hoisted(async () => {
                 phone.heard.push(text);
                 if (options?.sensitive)
                     phone.privately.push(text);
-                if (!phone.saysWait)
-                    return Promise.resolve({interrupted: false});
-                return new Promise(resolve => phone.finishSay = resolve);
+                const line = phone.saysWait ? new Promise(resolve => phone.finishSay = resolve) : Promise.resolve({interrupted: false});
+                return Object.assign(line, {cancel: none});
             }
         },
         task: {hold: () => none}

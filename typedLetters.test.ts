@@ -160,6 +160,7 @@ test("a letter that interrupts a sentence does not overtake those that wait", as
 });
 
 test("a swipe that interrupts a sentence does not overtake a letter that waits", async () => {
+    hoisted.deliver(hoisted.press("a"));
     const heard: string[] = [];
     const hear = (ui: any) => ui && heard.push(ui.kind === "keyPress" ? ui.char : "swipe");
     await open(class extends Activity<void> {
@@ -169,8 +170,6 @@ test("a swipe that interrupts a sentence does not overtake a letter that waits",
                 hear(await this.get());
         }
     });
-    hoisted.deliver(hoisted.press("a"));
-    await settle();
     expect(heard).toEqual([]);
 
     interruptWith(hoisted.swipe(Gesture.Down));

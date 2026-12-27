@@ -70,8 +70,9 @@ async function openMenuWith(waiting: UserInput) {
     void new TopActivityOrchestrator().start(TitledMenu).catch(() => undefined);
     await settle();
     expect(spoken).toEqual(["Title"]);
-    hoisted.keys.give(waiting);
     finishSpeaking();
+    await flushMicrotasks(1);
+    hoisted.keys.give(waiting);
     await settle();
 }
 

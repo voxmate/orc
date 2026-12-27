@@ -23,7 +23,10 @@ class Screen {
 
     constructor(takesText = false) {
         phone.keys.reset();
-        const channel = new InputChannel(ui => this.orchestrator.putBack(ui), takesText);
+        const channel = new InputChannel(ui => {
+            this.orchestrator.putBack(ui);
+            this.orchestrator.readNewKeys();
+        }, takesText);
         this.channel = channel;
         this.orchestrator = new class extends Orchestrator {
             override getTopActivity(): any {
@@ -52,7 +55,10 @@ class Screen {
     }
 
     takeEarliest = (cutsALineShort: UserInput) => this.orchestrator.takeWhatCutALineShort(cutsALineShort);
-    carry = (ui: UserInput) => this.orchestrator.skipWith(ui);
+    carry = (ui: UserInput) => {
+        this.orchestrator.skipWith(ui);
+        this.orchestrator.readNewKeys();
+    };
     takeCarried = () => this.orchestrator.takeWhatSkips();
     open = () => this.channel.open();
     tap = (isWanted: (ui: UserInput) => boolean, handler: (ui: UserInput) => void) => this.channel.tap(isWanted, handler);

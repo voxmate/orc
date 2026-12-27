@@ -68,6 +68,7 @@ function attachStubOrchestrator(activity: Activity): void {
             }
         },
         useWhatCutALineShort: async (input: unknown) => input,
+        playUntilCut: (_line: unknown, playing: Promise<unknown>) => playing,
         takeWhatSkips: () => null,
         readOn: () => undefined,
         waitingFor: () => [], strikeWhatChoosesUnheard: () => undefined,

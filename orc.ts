@@ -461,7 +461,14 @@ export class Orchestrator {
 
     async playUntilCut(line: IVoxmatePromise<IAudioResult>, playing: Promise<IAudioResult>): Promise<IAudioResult> {
         const cut = new ControllablePromise<IAudioResult>();
+        let isOver = false;
+        const end = () => {
+            isOver = true;
+        };
+        line.then(end, end);
         const cutLine = (by: UserInput) => {
+            if (isOver)
+                return;
             cut.resolve({playedToCompletion: false, interrupted: true, interruptionInput: by} as IAudioResult);
             line.cancel();
         };

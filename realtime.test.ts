@@ -134,6 +134,8 @@ function attachStubOrchestrator(activity: Activity): void {
         isAttached: () => false,
         getActivitiesAbove: () => [],
         takeWhatSkips: () => null,
+        useWhatCutALineShort: async (input: unknown) => input,
+        playUntilCut: (_line: unknown, playing: Promise<unknown>) => playing,
         readOn: () => undefined,
         waitingFor: () => [], strikeWhatChoosesUnheard: () => undefined,
         exec: async (child: Activity) => {
