@@ -198,6 +198,17 @@ describe("letters typed before the activity opened", () => {
         expect(drain(ch)).toEqual(inputs);
     });
 
+    test("keep a tap that sends them, also with a swipe to the next field after it", () => {
+        const ch = new InputChannel();
+        ch.keepLetters();
+        const [letter, impatient, tap, down, next] = [
+            mk(1, "keyPress"), swipe(2, Gesture.DoubleTap), swipe(3, Gesture.DoubleTap), swipe(4, Gesture.Down), mk(5, "keyPress")
+        ];
+        [letter, impatient, tap, down, next].forEach(ui => ch.input(ui));
+
+        expect(drain(ch)).toEqual([letter, tap, down, next]);
+    });
+
     test("keep a tap that comes after them, until nobody has taken anything for a while", () => {
         const ch = new InputChannel();
         ch.keepLetters();

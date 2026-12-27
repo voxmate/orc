@@ -41,7 +41,8 @@ function isMove(ui: UserInput | undefined): boolean {
 
 function withoutSuperseded(inputs: UserInput[], everyMoveCounts: boolean): UserInput[] {
     const lastLetter = inputs.map(isTyped).lastIndexOf(true);
-    return inputs.filter((ui, i) => i === inputs.length - 1 || isTyped(ui) || isTyped(inputs[i + 1]) || isMove(ui) && (everyMoveCounts || i < lastLetter));
+    const isBeforeSomethingElse = (i: number) => isTyped(inputs[i + 1]) || everyMoveCounts && isMove(inputs[i + 1]);
+    return inputs.filter((ui, i) => i === inputs.length - 1 || isTyped(ui) || isBeforeSomethingElse(i) || isMove(ui) && (everyMoveCounts || i < lastLetter));
 }
 
 export class InputChannel {
