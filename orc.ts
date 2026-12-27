@@ -2079,6 +2079,7 @@ export abstract class Activity<T = any> {
 
         let ui = await this.asSayGroup(async () => {
             for (let part of blocks) {
+                if (this._inputs.holdsWhatWasTypedAhead) break;
                 await this.sayDynamicInfo(part);
             }
         });

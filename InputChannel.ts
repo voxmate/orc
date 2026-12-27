@@ -222,10 +222,10 @@ export class InputChannel {
     }
 
     private isFresh(ui: UserInput): boolean {
-        if (this.takesText && (isTyped(ui) || isMove(ui) || this.followsALetter(ui)))
+        if (this.takesText && (this.openedAt === null || isTyped(ui) || isMove(ui) || this.followsALetter(ui)))
             return true;
         const waitedSince = isTyped(ui) ? Math.max(ui.origin, this.openedAt ?? Date.now())
-            : this.takesText ? Math.max(ui.origin, this.lastTakenAt) : ui.origin;
+            : this.takesText ? Math.max(ui.origin, this.lastTakenAt, this.openedAt ?? 0) : ui.origin;
         return Date.now() - waitedSince < INPUT_REPLAY_TTL_MS;
     }
 

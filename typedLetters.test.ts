@@ -313,6 +313,41 @@ test("somebody who has already sent a field gets no hint, and the tap counts", a
     expect(taken).toMatchObject({gesture: Gesture.DoubleTap});
 });
 
+test("a tap that arrives while the hint is read counts, and the rest of the hint is left out", async () => {
+    vi.useFakeTimers();
+    const said: string[] = [];
+    let endLine = () => undefined as void;
+    hoisted.say = text => {
+        said.push(typeof text === "string" ? text : text.text);
+        const playing = new ControllablePromise<any>();
+        endLine = () => playing.resolve({interrupted: false});
+        return Object.assign(playing, {cancel: () => undefined});
+    };
+    let taken: unknown;
+    await open(class extends Activity<void> {
+        constructor() {
+            super({takesText: true});
+        }
+
+        override async hint() {
+            return ["Type something", "Tap to send it"];
+        }
+
+        protected override async run(): Promise<void> {
+            taken = await this.get();
+        }
+    });
+    expect(said).toEqual(["Type something"]);
+
+    hoisted.deliver({...hoisted.press(""), kind: "gesture", gesture: Gesture.DoubleTap});
+    await vi.advanceTimersByTimeAsync(10_000);
+    endLine();
+    await settle();
+    expect(said).toEqual(["Type something"]);
+    expect(taken).toMatchObject({gesture: Gesture.DoubleTap});
+    vi.useRealTimers();
+});
+
 test("the next letter brings back one that the engine never returned", async () => {
     await open(FieldWithHint);
     interruptWith(hoisted.press("a"));

@@ -226,6 +226,21 @@ describe("letters typed before the activity opened", () => {
         expect(ch.takeQueued()).toBeNull();
     });
 
+    test("and a tap wait until it opens where text is typed, and the tap goes stale only after that", () => {
+        const ch = new InputChannel();
+        ch.keepLetters();
+        const taps = [1, 2].map(sequence => swipe(sequence, Gesture.DoubleTap));
+        ch.input(taps[0]);
+        vi.advanceTimersByTime(60 * INPUT_REPLAY_TTL_MS);
+        ch.open();
+        vi.advanceTimersByTime(INPUT_REPLAY_TTL_MS - 1);
+        expect(ch.takeQueued()).toBe(taps[0]);
+
+        ch.input(taps[1]);
+        vi.advanceTimersByTime(INPUT_REPLAY_TTL_MS);
+        expect(ch.takeQueued()).toBeNull();
+    });
+
     test("wait until it opens, and go stale only after that", async () => {
         vi.setSystemTime(0);
         const ch = new InputChannel();
