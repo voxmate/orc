@@ -159,8 +159,6 @@ class TopActivityOrchestrator extends Orchestrator {
     }
 }
 
-type Order = {firstOpens: number, firstCloses: number, secondOpens: number};
-
 const EVERYTHING_READ_MS = 20_000;
 const FIELDS = ["Code", "Again", "Last"];
 
@@ -168,12 +166,13 @@ function range(from: number, to: number): number[] {
     return Array.from({length: to - from + 1}, (_, i) => from + i);
 }
 
-function everyOrderOf(keys: string[]): Order[] {
-    const firstIsSent = keys.indexOf(DOUBLE_TAP) + 1;
-    const secondBegins = keys.indexOf(DOWN) + 2;
-    return range(1, keys.length).flatMap(firstOpens =>
-        range(Math.max(firstOpens, firstIsSent), keys.length).flatMap(firstCloses =>
-            range(Math.max(firstCloses, secondBegins), keys.length).map(secondOpens => ({firstOpens, firstCloses, secondOpens}))));
+function everyOrderOf(keys: string[], field = 0, after = 0): number[][] {
+    const places = (key: string) => keys.flatMap((other, i) => other === key ? [i + 1] : []);
+    const isSent = places(DOUBLE_TAP);
+    const begins = [1, ...places(DOWN).map(place => place + 1)];
+    return range(Math.max(after, begins[field]), keys.length).flatMap(opens =>
+        field === begins.length - 1 ? [[opens]] : range(Math.max(opens, isSent[field]), keys.length).flatMap(closes =>
+            everyOrderOf(keys, field + 1, closes).map(later => [opens, closes, ...later])));
 }
 
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
@@ -202,19 +201,21 @@ async function press(key: string, thenWaits = false) {
     await pass(thenWaits ? EVERYTHING_READ_MS : 0);
 }
 
-async function finishSlowly() {
+async function finishSlowly(isLastFieldEmpty: boolean) {
     await pass(EVERYTHING_READ_MS);
-    await press(DOWN, true);
-    await press("z", true);
-    await openTheField();
-    await press(DOUBLE_TAP, true);
-    await closeTheField();
-    await pass(EVERYTHING_READ_MS);
+    if (isLastFieldEmpty) {
+        await press(DOWN, true);
+        await press("z", true);
+        await openTheField();
+        await press(DOUBLE_TAP, true);
+        await closeTheField();
+        await pass(EVERYTHING_READ_MS);
+    }
     await press(DOWN, true);
     await press(RIGHT, true);
 }
 
-async function fillIn(keys: string[], {firstOpens, firstCloses, secondOpens}: Order, waitsAfter: (key: number) => boolean, field: object): Promise<string> {
+async function fillIn(keys: string[], order: number[], waitsAfter: (key: number) => boolean, field: object): Promise<string> {
     let answers: Record<string, unknown> | null | undefined;
     void new TopActivityOrchestrator().start(class extends RichActivity<void> {
         protected override async run(): Promise<void> {
@@ -227,12 +228,11 @@ async function fillIn(keys: string[], {firstOpens, firstCloses, secondOpens}: Or
     try {
         for (const [i, key] of keys.entries()) {
             await press(key, waitsAfter(i + 1));
-            if (firstOpens === i + 1) await openTheField();
-            if (firstCloses === i + 1) await closeTheField();
-            if (secondOpens === i + 1) await openTheField();
+            for (const [gate, afterKey] of order.entries())
+                if (afterKey === i + 1) await (gate % 2 ? closeTheField() : openTheField());
         }
         await closeTheField();
-        await finishSlowly();
+        await finishSlowly(order.length < 2 * FIELDS.length - 1);
     } catch (e) {
         return `${(e as Error).message}, heard ${hoisted.spoken.slice(-3).join(" | ")}`;
     }
@@ -248,7 +248,7 @@ async function leave() {
     hoisted.reset();
 }
 
-async function walk(keys: string[], field: object, everyChoiceOfPauses: boolean) {
+async function walk(keys: string[], field: object, everyChoiceOfPauses: boolean, expected = "ab cd z") {
     const wrong: string[] = [];
     const choices = everyChoiceOfPauses ? range(0, 2 ** (keys.length + 1) - 1) : [0, 2 ** (keys.length + 1) - 1];
     let walked = 0;
@@ -256,8 +256,8 @@ async function walk(keys: string[], field: object, everyChoiceOfPauses: boolean)
         for (const choice of choices) {
             const result = await fillIn(keys, order, key => !!(choice >> key & 1), field);
             walked++;
-            if (result !== "ab cd z")
-                wrong.push(`${Object.values(order).join(" ")}, waits ${choice.toString(2).padStart(keys.length + 1, "0")}: ${result}`);
+            if (result !== expected)
+                wrong.push(`${order.join(" ")}, waits ${choice.toString(2).padStart(keys.length + 1, "0")}: ${result}`);
             await leave();
         }
     return {walked, wrong: wrong.length, first: wrong.slice(0, 12)};
@@ -273,14 +273,19 @@ afterEach(async () => {
 });
 
 const TWO_FIELDS = ["a", "b", DOUBLE_TAP, DOWN, "c", "d", DOUBLE_TAP];
+const THREE_FIELDS = [...TWO_FIELDS, DOWN, "e", "f", DOUBLE_TAP];
 const WITH_A_SWIPE_LEFT = ["a", "b", DOUBLE_TAP, DOWN, "c", LEFT, "d", DOUBLE_TAP];
 
-describe("whenever two fields open and close while somebody types, every key goes where it goes if they wait", () => {
+describe("whenever fields open and close while somebody types, every key goes where it goes if they wait", () => {
 
     test("in a text field, with a pause or none after every key", async () => {
         const {walked, ...rest} = await walk(TWO_FIELDS, {}, true);
         expect(walked).toBe(everyOrderOf(TWO_FIELDS).length * 256);
         expect(rest).toEqual({wrong: 0, first: []});
+    }, 300_000);
+
+    test("in three fields, and the words keep the order in which they were typed", async () => {
+        expect(await walk(THREE_FIELDS, {}, false, "ab cd ef")).toEqual({walked: 2 * 1_428, wrong: 0, first: []});
     }, 300_000);
 
     test("on a dial pad", async () => {
