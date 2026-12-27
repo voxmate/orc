@@ -1,0 +1,293 @@
+import {afterEach, beforeEach, describe, expect, test, vi} from "vitest";
+
+const DOUBLE_TAP = "tap", DOWN = "down", LEFT = "left", RIGHT = "right";
+
+const hoisted = vi.hoisted(() => {
+    const none = () => undefined;
+
+    type Input = {kind: string, sequence: number, origin: number, isInterrupt: boolean, char?: string, gesture?: number};
+    type Field = {text: string, sentWith: number | null, after: Input[]};
+    type Request = {payload: any, lettersAfter: number, finish: (result: object) => void};
+
+    const isLetter = (ui: Input) => ui.kind === "keyPress";
+
+    const engine = {
+        gestures: {} as Record<string, number>,
+        lineMs: 2_000,
+        lastSequence: 0,
+        subscriber: none as (ui: any) => void,
+        playing: null as {resolve: (result: object) => void} | null,
+        spoken: [] as string[],
+        givenToTheForm: [] as Input[],
+        request: null as Request | null,
+        field: null as Field | null,
+
+        reset: () => Object.assign(engine, {playing: null, spoken: [], givenToTheForm: [], request: null, field: null}),
+
+        make: (key: string): Input => ({
+            ...(engine.gestures[key] === undefined ? {kind: "keyPress", char: key, keyKind: 0, shift: false}
+                : {kind: "gesture", gesture: engine.gestures[key], source: 0}),
+            isInterrupt: false, sequence: ++engine.lastSequence, origin: Date.now()
+        }),
+
+        arrive: (ui: Input) => {
+            if (engine.field) return engine.giveToTheField(ui);
+            engine.givenToTheForm.push(ui);
+            const playing = engine.playing;
+            engine.playing = null;
+            playing?.resolve({interrupted: true, interruptionInput: {...ui, isInterrupt: true}});
+            engine.subscriber({...ui, isInterrupt: !!playing});
+        },
+
+        giveToTheField: (ui: Input) => {
+            const field = engine.field!;
+            if (field.sentWith !== null) field.after.push(ui);
+            else if (isLetter(ui)) field.text += ui.char;
+            else if (ui.gesture === engine.gestures["tap"]) field.sentWith = ui.sequence;
+        },
+
+        openTheField: () => {
+            const {payload, lettersAfter} = engine.request!;
+            const {initialText, initial, typed} = payload.config ?? payload;
+            const wasTyping = engine.givenToTheForm.some(ui => ui.sequence === lettersAfter && isLetter(ui));
+            const later = engine.givenToTheForm.filter(ui => ui.sequence > lettersAfter);
+            const firstLetter = later.findIndex(isLetter);
+            engine.givenToTheForm = [];
+            engine.field = {text: (initialText ?? initial ?? "") + (typed?.char ?? ""), sentWith: null, after: []};
+            later.filter((_, i) => wasTyping || firstLetter >= 0 && i >= firstLetter).forEach(engine.giveToTheField);
+        },
+
+        closeTheField: () => {
+            const {text, after} = engine.field!;
+            const {finish} = engine.request!;
+            const firstLetter = after.findIndex(isLetter);
+            const isAChoice = (ui: Input) => ui.gesture === engine.gestures["tap"] || ui.gesture === engine.gestures["right"];
+            const handedOver = after.filter((ui, i) => !isAChoice(ui) || firstLetter >= 0 && i > firstLetter);
+            engine.field = null;
+            engine.request = null;
+            finish({
+                timeTaken: 1, code: 0, data: text,
+                ownInputsFrom: handedOver[0]?.sequence ?? engine.lastSequence + 1,
+                handedOverUpTo: handedOver.at(-1)?.sequence ?? null
+            });
+            for (const ui of handedOver)
+                setTimeout(() => engine.arriveAgain(ui), 0);
+        },
+
+        arriveAgain: (ui: Input) => {
+            if (engine.field) return engine.giveToTheField(ui);
+            engine.givenToTheForm.push(ui);
+            engine.subscriber({...ui, isInterrupt: false, origin: Date.now()});
+        },
+
+        comesBack: (fields: object) => {
+            const returning = {...fields, isInterrupt: false, sequence: ++engine.lastSequence, origin: Date.now()} as Input;
+            setTimeout(() => engine.arrive(returning), 0);
+            return returning.sequence;
+        }
+    };
+
+    (globalThis as Record<string, unknown>)["localStorage"] = {getItem: () => null, setItem: none};
+    (globalThis as Record<string, unknown>)["voxmate"] = {
+        environment: {info: () => ({device: {platform: "simulator"}, features: ["beta-update-6"]})},
+        system: {
+            telemetry: {error: none},
+            goto: (_ident: string, payload: any, _version: number, lettersAfter: number) => {
+                let finish: (result: object) => void = none;
+                const closing = new Promise(resolve => finish = resolve);
+                engine.request = {payload, lettersAfter, finish};
+                return Object.assign(closing, {cancel: none});
+            }
+        },
+        settings: {getVoxmateSettings: async () => ({enableHapticFeedbackOnMenuOptions: false})},
+        events: {subscribe: () => none},
+        input: {
+            subscribe: (handler: (ui: any) => void) => {
+                engine.subscriber = handler;
+                return none;
+            },
+            rejectKey: (char: string) => engine.comesBack({kind: "keyPress", char, keyKind: 0, shift: false}),
+            rejectGesture: (gesture: number) => engine.comesBack({kind: "gesture", gesture, source: 0}),
+            setVoiceInputMode: none,
+            setGestureScopingIntent: none,
+            setCommandScopingIntent: none,
+            setRecordingScopingIntent: none
+        },
+        audio: {
+            sound: none, haptic: none, say: (text: any) => {
+                engine.spoken.push(typeof text === "string" ? text : text.text);
+                let finish: (result: object) => void = none;
+                const line = new Promise(resolve => finish = resolve);
+                const playing = {resolve: finish};
+                engine.playing = playing;
+                setTimeout(() => {
+                    if (engine.playing !== playing) return;
+                    engine.playing = null;
+                    finish({interrupted: false});
+                }, engine.lineMs);
+                return Object.assign(line, {cancel: none});
+            }
+        },
+        task: {hold: () => none, delay: (ms: number) => Object.assign(new Promise(resolve => setTimeout(resolve, ms)), {cancel: none})}
+    };
+    return engine;
+});
+
+import {Gesture} from "@voxmate/voxmate";
+import {Orchestrator} from "./orc";
+import {RichActivity} from "./RichActivity";
+
+Object.assign(hoisted.gestures, {
+    [DOUBLE_TAP]: Gesture.DoubleTap, [DOWN]: Gesture.Down, [LEFT]: Gesture.Left, [RIGHT]: Gesture.Right
+});
+
+class TopActivityOrchestrator extends Orchestrator {
+    private turn: any;
+
+    override getContext(): any {
+        return {activity: this.getTopActivity(), turn: this.turn};
+    }
+
+    override async wrap(context: any, fn: () => any): Promise<any> {
+        const previous = this.turn;
+        this.turn = context.turn;
+        try {
+            return await fn();
+        } finally {
+            this.turn = previous;
+        }
+    }
+}
+
+type Order = {firstOpens: number, firstCloses: number, secondOpens: number};
+
+const EVERYTHING_READ_MS = 20_000;
+const FIELDS = ["Code", "Again", "Last"];
+
+function range(from: number, to: number): number[] {
+    return Array.from({length: to - from + 1}, (_, i) => from + i);
+}
+
+function everyOrderOf(keys: string[]): Order[] {
+    const firstIsSent = keys.indexOf(DOUBLE_TAP) + 1;
+    const secondBegins = keys.indexOf(DOWN) + 2;
+    return range(1, keys.length).flatMap(firstOpens =>
+        range(Math.max(firstOpens, firstIsSent), keys.length).flatMap(firstCloses =>
+            range(Math.max(firstCloses, secondBegins), keys.length).map(secondOpens => ({firstOpens, firstCloses, secondOpens}))));
+}
+
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+async function until(what: string, isSo: () => boolean) {
+    for (let waited = 0; !isSo(); waited += 100) {
+        if (waited > EVERYTHING_READ_MS) throw new Error(`${what} never happened`);
+        await pass(100);
+    }
+}
+
+async function openTheField() {
+    await until("a field was asked for", () => !!hoisted.request);
+    hoisted.openTheField();
+    await pass(0);
+}
+
+async function closeTheField() {
+    await until("a field was sent", () => hoisted.field?.sentWith != null);
+    hoisted.closeTheField();
+    await pass(0);
+}
+
+async function press(key: string, thenWaits = false) {
+    hoisted.arrive(hoisted.make(key));
+    await pass(thenWaits ? EVERYTHING_READ_MS : 0);
+}
+
+async function finishSlowly() {
+    await pass(EVERYTHING_READ_MS);
+    await press(DOWN, true);
+    await press("z", true);
+    await openTheField();
+    await press(DOUBLE_TAP, true);
+    await closeTheField();
+    await pass(EVERYTHING_READ_MS);
+    await press(DOWN, true);
+    await press(RIGHT, true);
+}
+
+async function fillIn(keys: string[], {firstOpens, firstCloses, secondOpens}: Order, waitsAfter: (key: number) => boolean, field: object): Promise<string> {
+    let answers: Record<string, unknown> | null | undefined;
+    void new TopActivityOrchestrator().start(class extends RichActivity<void> {
+        protected override async run(): Promise<void> {
+            const fields = Object.fromEntries(FIELDS.map(name => [name, {type: "text" as const, name, require: "yes" as const, ...field}]));
+            answers = await this.fillForm({prompt: "Your code", fields}) ?? null;
+        }
+    }).catch(() => undefined);
+    await pass(waitsAfter(0) ? EVERYTHING_READ_MS : 10);
+
+    try {
+        for (const [i, key] of keys.entries()) {
+            await press(key, waitsAfter(i + 1));
+            if (firstOpens === i + 1) await openTheField();
+            if (firstCloses === i + 1) await closeTheField();
+            if (secondOpens === i + 1) await openTheField();
+        }
+        await closeTheField();
+        await finishSlowly();
+    } catch (e) {
+        return `${(e as Error).message}, heard ${hoisted.spoken.slice(-3).join(" | ")}`;
+    }
+    const wrong = hoisted.spoken.filter(line => line.includes("not set"));
+    return wrong.length ? `heard '${wrong[0]}'` : answers ? FIELDS.map(name => answers![name]).join(" ") : `${answers}`;
+}
+
+async function leave() {
+    while (Orchestrator.global) {
+        Orchestrator.global.getTopActivity()?.end();
+        await pass(100);
+    }
+    hoisted.reset();
+}
+
+async function walk(keys: string[], field: object, everyChoiceOfPauses: boolean) {
+    const wrong: string[] = [];
+    const choices = everyChoiceOfPauses ? range(0, 2 ** (keys.length + 1) - 1) : [0, 2 ** (keys.length + 1) - 1];
+    let walked = 0;
+    for (const order of everyOrderOf(keys))
+        for (const choice of choices) {
+            const result = await fillIn(keys, order, key => !!(choice >> key & 1), field);
+            walked++;
+            if (result !== "ab cd z")
+                wrong.push(`${Object.values(order).join(" ")}, waits ${choice.toString(2).padStart(keys.length + 1, "0")}: ${result}`);
+            await leave();
+        }
+    return {walked, wrong: wrong.length, first: wrong.slice(0, 12)};
+}
+
+beforeEach(() => {
+    vi.useFakeTimers();
+});
+
+afterEach(async () => {
+    await leave();
+    vi.useRealTimers();
+});
+
+const TWO_FIELDS = ["a", "b", DOUBLE_TAP, DOWN, "c", "d", DOUBLE_TAP];
+const WITH_A_SWIPE_LEFT = ["a", "b", DOUBLE_TAP, DOWN, "c", LEFT, "d", DOUBLE_TAP];
+
+describe("whenever two fields open and close while somebody types, every key goes where it goes if they wait", () => {
+
+    test("in a text field, with a pause or none after every key", async () => {
+        const {walked, ...rest} = await walk(TWO_FIELDS, {}, true);
+        expect(walked).toBe(everyOrderOf(TWO_FIELDS).length * 256);
+        expect(rest).toEqual({wrong: 0, first: []});
+    }, 300_000);
+
+    test("on a dial pad", async () => {
+        expect(await walk(TWO_FIELDS, {useDialPad: true}, false)).toMatchObject({wrong: 0, first: []});
+    }, 60_000);
+
+    test("and a swipe left between two letters never throws the form away", async () => {
+        expect(await walk(WITH_A_SWIPE_LEFT, {}, false)).toMatchObject({wrong: 0, first: []});
+    }, 60_000);
+});
