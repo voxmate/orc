@@ -212,6 +212,27 @@ test("a swipe that a line hands on is used by the next line, also when the phone
     expect(heard).toEqual(["Down"]);
 });
 
+test("a menu whose row has just been loaded gets the next swipe", async () => {
+    phone.isSlow = true;
+    void new TopActivityOrchestrator().start(class extends RollActivity<void> {
+        protected override async run(): Promise<void> {
+            const menu = this.roll();
+            menu.add(async () => {
+                await this.freeze(new Promise<void>(resolve => setTimeout(resolve, 50)));
+                await this.sayInfo("Loaded row");
+            });
+            menu.add("Second");
+            await menu.run();
+        }
+    }).catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(phone.spoken).toEqual(["Loaded row"]);
+
+    await make(swipe(Gesture.Down));
+    expect(phone.spoken).toEqual(["Loaded row", "Second"]);
+    expect(phone.keys.unread).toEqual([]);
+});
+
 test("a swipe that nobody uses in time doesn't cut a later line short", async () => {
     phone.isSlow = true;
     await openAfter(class extends Activity<void> {

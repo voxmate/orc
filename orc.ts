@@ -1498,9 +1498,15 @@ export abstract class Activity<T = any> {
     // Utility Functions
 
     async delay(timeout: number): Promise<undefined> {
+        return await this.delayUnless(null, timeout);
+    }
+
+    private async delayUnless(isOver: Promise<unknown> | null, timeout: number): Promise<undefined> {
+
+        const orIsOver = <T>(waiting: Promise<T>) => isOver ? this.race<T | null>(waiting, isOver.then(() => null)) : waiting;
 
         if (!this.orchestrator.getContext().turn?.isLive) {
-            await this.wrap(voxmate.task.delay(timeout));
+            await orIsOver(this.wrap(voxmate.task.delay(timeout)));
             return undefined;
         }
 
@@ -1512,7 +1518,7 @@ export abstract class Activity<T = any> {
 
         const lease = this.leaseInput();
         try {
-            const ui = await lease.awaitWithin(timeout);
+            const ui = await orIsOver(lease.awaitWithin(timeout));
             const turn = this.orchestrator.getContext().turn;
             if (ui && turn?.isLive) {
                 lease.commit(ui);
@@ -2101,7 +2107,7 @@ export abstract class Activity<T = any> {
 
             while (this.isActive) {
 
-                await this.race(watcher, this.delay(delayDuration), ctx.activity.endPromise, this.endPromise);
+                await this.delayUnless(this.race<unknown>(watcher, ctx.activity.endPromise, this.endPromise), delayDuration);
 
                 if (watcher.resolved) {
                     break;
