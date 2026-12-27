@@ -303,6 +303,7 @@ export class Orchestrator {
     private _lookAgain: DeregisterFunction | null = null;
     private _latestShown = NO_KEY_YET;
     private _seenUpTo = NO_KEY_YET;
+    private _returned: {sequence: number, at: number} | null = null;
     private _lastReadAt = 0;
     private _skips: number | null = null;
     private readonly _usedForGood = new Set<number>();
@@ -448,10 +449,23 @@ export class Orchestrator {
         const top = this.getTopActivity();
         if (top?._keys.isBusy)
             return;
-        const cutsShort = voxmate.input.keys().find(ui => ui.sequence > this._seenUpTo && this.cutsALineShort(ui) && !!top?._keys.mayCutALine(ui));
-        this._seenUpTo = this._latestShown;
+        const cutsShort = this.newKeyThatCutsALineShort();
+        const returned = this.returnedJustNow();
+        this._seenUpTo = returned ? returned.sequence - 1 : this._latestShown;
         if (cutsShort)
             this._cutLine?.(cutsShort);
+    }
+
+    private returnedJustNow(): UserInput | undefined {
+        const returned = this._returned;
+        if (!returned || Date.now() - returned.at >= INPUT_REPLAY_TTL_MS)
+            return undefined;
+        return voxmate.input.keys().find(ui => ui.sequence === returned.sequence);
+    }
+
+    private newKeyThatCutsALineShort(): UserInput | undefined {
+        const keys = this.getTopActivity()?._keys;
+        return voxmate.input.keys().find(ui => ui.sequence > this._seenUpTo && this.cutsALineShort(ui) && !!keys?.mayCutALine(ui));
     }
 
     private cutsALineShort(ui: UserInput): boolean {
@@ -474,6 +488,9 @@ export class Orchestrator {
         };
         playing.catch(() => undefined);
         this._cutLine = cutLine;
+        const returned = this.newKeyThatCutsALineShort();
+        if (returned && returned.sequence <= this._latestShown)
+            cutLine(returned);
         try {
             return await Promise.race([playing, cut]);
         } finally {
@@ -568,6 +585,8 @@ export class Orchestrator {
         if (this._usedForGood.has(ui.sequence))
             return;
         this._seenUpTo = Math.min(this._seenUpTo, ui.sequence - 1);
+        if (this._returned?.sequence !== ui.sequence)
+            this._returned = {sequence: ui.sequence, at: Date.now()};
         voxmate.input.putBack(ui.sequence);
     }
 

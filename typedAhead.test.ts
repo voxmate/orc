@@ -195,6 +195,39 @@ test("a key that comes in the moment in which a line begins cuts it short, altho
     expect(heard).toEqual(["Down"]);
 });
 
+test("a swipe that a line hands on is used by the next line, also when the phone tells of it again in between", async () => {
+    phone.isSlow = true;
+    await openAfter(class extends Activity<void> {
+        protected override async run(): Promise<void> {
+            await this.sayInfo("There are no more", {forwardInterrupt: true});
+            await this.delay(500);
+            heard.push(nameOf((await this.sayInfo("The oldest one"))!));
+        }
+    });
+
+    await make(swipe(Gesture.Down));
+    expect(heard).toEqual([]);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(phone.spoken).toEqual(["There are no more", "The oldest one"]);
+    expect(heard).toEqual(["Down"]);
+});
+
+test("a swipe that nobody uses in time doesn't cut a later line short", async () => {
+    phone.isSlow = true;
+    await openAfter(class extends Activity<void> {
+        protected override async run(): Promise<void> {
+            await this.sayInfo("There are no more", {forwardInterrupt: true});
+            await this.delay(5_000);
+            heard.push(nameOf((await this.sayInfo("The oldest one"))!));
+        }
+    });
+
+    await make(swipe(Gesture.Down));
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(phone.spoken).toEqual(["There are no more", "The oldest one"]);
+    expect(heard).toEqual([]);
+});
+
 test("what was typed before a screen opened doesn't cut its first line short, and waits for the next screen", async () => {
     phone.isSlow = true;
     await openAfter(class extends Activity<void> {
