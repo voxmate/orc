@@ -170,14 +170,14 @@ describe("letters typed before the activity opened", () => {
 
     beforeEach(() => vi.useFakeTimers());
 
-    test("never go stale where text is typed, but swipes do", async () => {
+    test("never go stale where text is typed, but a tap before them does", async () => {
         vi.useFakeTimers();
         try {
             const ch = new InputChannel();
             ch.keepLetters();
             ch.open();
-            const letters = [mk(1, "keyPress"), mk(3, "keyPress")];
-            for (const ui of [letters[0], mk(2), letters[1]])
+            const letters = [mk(2, "keyPress"), mk(3, "keyPress")];
+            for (const ui of [swipe(1, Gesture.DoubleTap), ...letters])
                 ch.input(ui);
             vi.advanceTimersByTime(60 * INPUT_REPLAY_TTL_MS);
 
