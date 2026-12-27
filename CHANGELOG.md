@@ -26,6 +26,7 @@
 
 **New**
 
+- `strikeWhatWaits(madeBefore)` drops only what was made before a moment, such as `endedAt` of a line.
 - `ScreenActivity` puts buttons, keys, text and pictures on the screen.
 - `nameOnCompass` names the squares of a board.
 - `isAiRefused` tells whether an AI refused, and `chatTokens` takes `mode` and `maxTokens`.

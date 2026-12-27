@@ -649,8 +649,8 @@ export class Orchestrator {
         return taken ?? (this._usedForGood.has(cutBy.sequence) ? cutBy : null);
     }
 
-    strikeWhatWaits(): UserInput[] {
-        const keys = voxmate.input.keys();
+    strikeWhatWaits(madeBefore: number = Infinity): UserInput[] {
+        const keys = voxmate.input.keys().filter(ui => ui.origin < madeBefore);
         const latest = lastOf(keys);
         if (latest)
             this.read(latest);
@@ -1856,8 +1856,8 @@ export abstract class Activity<T = any> {
         this._keys.changes(this.orchestrator.latestKey);
     }
 
-    protected strikeWhatWaits(): UserInput[] {
-        return this.orchestrator.strikeWhatWaits();
+    protected strikeWhatWaits(madeBefore?: number): UserInput[] {
+        return this.orchestrator.strikeWhatWaits(madeBefore);
     }
 
     private leaseInput(): InputLease {
