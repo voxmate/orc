@@ -19,10 +19,11 @@ const hoisted = vi.hoisted(() => {
         playing: null as {resolve: (result: object) => void} | null,
         spoken: [] as string[],
         givenToTheForm: [] as Input[],
+        returning: [] as Input[],
         request: null as Request | null,
         field: null as Field | null,
 
-        reset: () => Object.assign(engine, {playing: null, spoken: [], givenToTheForm: [], request: null, field: null}),
+        reset: () => Object.assign(engine, {playing: null, spoken: [], givenToTheForm: [], returning: [], request: null, field: null}),
 
         make: (key: string): Input => ({
             ...(engine.gestures[key] === undefined ? {kind: "keyPress", char: key, keyKind: 0, shift: false}
@@ -82,7 +83,7 @@ const hoisted = vi.hoisted(() => {
 
         comesBack: (fields: object) => {
             const returning = {...fields, isInterrupt: false, sequence: ++engine.lastSequence, origin: Date.now()} as Input;
-            setTimeout(() => engine.subscriber(returning), 0);
+            engine.returning.push(returning);
             return returning.sequence;
         }
     };
@@ -177,7 +178,13 @@ function everyOrderOf(keys: string[], field = 0, after = 0): number[][] {
             everyOrderOf(keys, field + 1, closes).map(later => [opens, closes, ...later])));
 }
 
-const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+async function pass(ms: number) {
+    await vi.advanceTimersByTimeAsync(ms);
+    for (let ui = hoisted.returning.shift(); ui; ui = hoisted.returning.shift()) {
+        hoisted.subscriber(ui);
+        await vi.advanceTimersByTimeAsync(0);
+    }
+}
 
 async function until(what: string, isSo: () => boolean) {
     for (let waited = 0; !isSo(); waited += 100) {
@@ -262,7 +269,7 @@ async function walk(keys: string[], field: object, pausesAfterSingleKeys: boolea
             const result = await fillIn(keys, order, key => !!(choice >> key & 1), field);
             walked++;
             if (result !== expected)
-                wrong.push(`${order.join(" ")}, waits ${choice.toString(2).padStart(keys.length + 1, "0")}: ${result}`);
+                wrong.push(`${result.startsWith("never") ? "" : "WORDS "}${order.join(" ")}, waits ${choice.toString(2).padStart(keys.length + 1, "0")}: ${result}`);
             await leave();
         }
     return {walked, wrong: wrong.length, first: wrong.slice(0, 12)};
