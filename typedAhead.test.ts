@@ -186,6 +186,23 @@ class Board extends Activity<void> {
     }
 }
 
+class IsBusyAndThenWaits extends Activity<void> {
+    protected override async run(): Promise<void> {
+        await this.delay(4_000);
+        heard.push(nameOf(await this.get()));
+    }
+}
+
+test("a poke that came while a voxlet was busy for longer than a moment is no key for it", async () => {
+    await openAfter(IsBusyAndThenWaits);
+    await make(swipe(Gesture.Poke));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(heard).toEqual([]);
+
+    await make(swipe(Gesture.Down));
+    expect(heard).toEqual(["Down"]);
+});
+
 test("two swipes to the left in a row leave a board, also if another voxlet got a key in between", async () => {
     await openAfter(Board);
     await make(swipe(Gesture.Left));
