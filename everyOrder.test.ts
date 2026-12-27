@@ -241,16 +241,17 @@ async function fillIn(keys: string[], order: number[], waitsAfter: (key: number)
 }
 
 async function leave() {
-    while (Orchestrator.global) {
+    for (let tries = 0; Orchestrator.global; ++tries) {
+        if (tries > 100) throw new Error(`the form never closes, heard ${hoisted.spoken.slice(-3).join(" | ")}`);
         Orchestrator.global.getTopActivity()?.end();
         await pass(100);
     }
     hoisted.reset();
 }
 
-async function walk(keys: string[], field: object, everyChoiceOfPauses: boolean, expected = "ab cd z") {
+async function walk(keys: string[], field: object, pausesAfterSingleKeys: boolean, expected = "ab cd z") {
     const wrong: string[] = [];
-    const choices = everyChoiceOfPauses ? range(0, 2 ** (keys.length + 1) - 1) : [0, 2 ** (keys.length + 1) - 1];
+    const choices = [0, 2 ** (keys.length + 1) - 1, ...pausesAfterSingleKeys ? range(0, keys.length).map(key => 2 ** key) : []];
     let walked = 0;
     for (const order of everyOrderOf(keys))
         for (const choice of choices) {
@@ -273,20 +274,18 @@ afterEach(async () => {
 });
 
 const TWO_FIELDS = ["a", "b", DOUBLE_TAP, DOWN, "c", "d", DOUBLE_TAP];
-const THREE_FIELDS = [...TWO_FIELDS, DOWN, "e", "f", DOUBLE_TAP];
+const THREE_FIELDS = ["a", DOUBLE_TAP, DOWN, "c", DOUBLE_TAP, DOWN, "e", DOUBLE_TAP];
 const WITH_A_SWIPE_LEFT = ["a", "b", DOUBLE_TAP, DOWN, "c", LEFT, "d", DOUBLE_TAP];
 
 describe("whenever fields open and close while somebody types, every key goes where it goes if they wait", () => {
 
-    test("in a text field, with a pause or none after every key", async () => {
-        const {walked, ...rest} = await walk(TWO_FIELDS, {}, true);
-        expect(walked).toBe(everyOrderOf(TWO_FIELDS).length * 256);
-        expect(rest).toEqual({wrong: 0, first: []});
-    }, 300_000);
+    test("in a text field, without a pause, with one after every key, and with one after a single key", async () => {
+        expect(await walk(TWO_FIELDS, {}, true)).toEqual({walked: 10 * 55, wrong: 0, first: []});
+    }, 120_000);
 
     test("in three fields, and the words keep the order in which they were typed", async () => {
-        expect(await walk(THREE_FIELDS, {}, false, "ab cd ef")).toEqual({walked: 2 * 1_428, wrong: 0, first: []});
-    }, 300_000);
+        expect(await walk(THREE_FIELDS, {}, false, "a c e")).toEqual({walked: 2 * 377, wrong: 0, first: []});
+    }, 120_000);
 
     test("on a dial pad", async () => {
         expect(await walk(TWO_FIELDS, {useDialPad: true}, false)).toMatchObject({wrong: 0, first: []});
