@@ -232,7 +232,6 @@ export class Rolodex {
 
     private readonly _ring = new Ring();
     private _defaultActor: Actor = Actor.DynamicContent;
-    private _lastUserInputSequence = 0;
     private _title: IPickVisitTitle | undefined = undefined;
     private _haltHandler: HaltHandler | null = null;
     private _halted = false;
@@ -349,19 +348,17 @@ export class Rolodex {
             } else {
                 throw e;
             }
-        } finally {
-            this._lastUserInputSequence = activity.orchestrator.lastUserInputSequence;
         }
     }
 
     async runBlockingLeft(options: RolodexOptions = {}) {
-        let exitSequenceNumber = -100;
+        let keysReadBefore: number | null = null;
         while (this.activity.isActive) {
             await this.run(options);
-            const lastUISequenceNumber = this._lastUserInputSequence;
-            if (exitSequenceNumber === lastUISequenceNumber - 1)
+            const {keysRead} = this.activity.orchestrator;
+            if (keysReadBefore !== null && keysRead === keysReadBefore + 1)
                 break;
-            exitSequenceNumber = lastUISequenceNumber;
+            keysReadBefore = keysRead;
             voxmate.audio.sound(Sound.Separator);
         }
     }

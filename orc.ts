@@ -14,6 +14,7 @@ import {
     IVoxmatePromise,
     IVoxmateSettings,
     KeyKind,
+    KeyNumber,
     RecordingId,
     Sound,
     SpeechOptionsFor,
@@ -33,7 +34,7 @@ import {HALT_SENTINEL, INPUT_REPLAY_TTL_MS, InputChannel, type InputClaim, isLet
 import {segmentClauses, STREAM_SEGMENT_MAX_CHARS} from "./sayStream";
 
 const ORC_LS_NAMESPACE = "__voxmate_orc";
-const NO_KEY_YET = -1;
+const NO_KEY_YET = -1 as KeyNumber;
 const LONGEST_WAIT_OF_LETTERS_MS = 10_000;
 const OWN_GESTURES = [Gesture.CircleClockwise];
 
@@ -297,17 +298,18 @@ export class Orchestrator {
     private readonly symbolicInjections: ISymbolicInjection[] = [];
 
     private _isNavigationSuspended = false;
-    private _lastUserInputSequence = -1;
+    private _lastUserInputSequence = NO_KEY_YET;
+    private _keysRead = 0;
     private _lastUserInput: UserInput | null = null;
     private _isReading = false;
     private _lookAgain: DeregisterFunction | null = null;
     private _latestShown = NO_KEY_YET;
     private _seenUpTo = NO_KEY_YET;
-    private _putBackSince: number | null = null;
-    private _handedOn: {sequence: number, at: number} | null = null;
+    private _putBackSince: KeyNumber | null = null;
+    private _handedOn: {sequence: KeyNumber, at: number} | null = null;
     private _lastReadAt = 0;
-    private _skips: number | null = null;
-    private readonly _usedForGood = new Set<number>();
+    private _skips: KeyNumber | null = null;
+    private readonly _usedForGood = new Set<KeyNumber>();
     private _speaksOnOver: Gesture[] = [];
     private _cutLine: ((by: UserInput) => void) | null = null;
 
@@ -577,7 +579,12 @@ export class Orchestrator {
         voxmate.audio.haptic(HapticSignal.Tick);
     }
 
+    get keysRead(): number {
+        return this._keysRead;
+    }
+
     read(ui: UserInput) {
+        this._keysRead += voxmate.input.keys().filter(waiting => waiting.sequence <= ui.sequence).length;
         voxmate.input.read(ui.sequence);
         this.getTopActivity()?._keys.hasTaken();
         this._lastReadAt = Date.now();
@@ -590,7 +597,9 @@ export class Orchestrator {
             return;
         if (this._putBackSince === null || ui.sequence < this._putBackSince)
             this._putBackSince = ui.sequence;
+        const waiting = voxmate.input.keys().length;
         voxmate.input.putBack(ui.sequence);
+        this._keysRead -= voxmate.input.keys().length - waiting;
     }
 
     handOn(ui: UserInput) {
@@ -648,7 +657,7 @@ export class Orchestrator {
         return keys;
     }
 
-    get latestKey(): number {
+    get latestKey(): KeyNumber {
         return lastOf(voxmate.input.keys())?.sequence ?? this._lastUserInputSequence;
     }
 
@@ -999,8 +1008,7 @@ export class Orchestrator {
         return this._isNavigationSuspended;
     }
 
-    // Monotonically increasing number of all UI events.
-    get lastUserInputSequence(): number {
+    get lastUserInputSequence(): KeyNumber {
         return this._lastUserInputSequence;
     }
 

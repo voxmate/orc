@@ -38,6 +38,7 @@ const phone = await vi.hoisted(async () => {
 import {Gesture, type UserInput, VoiceInputMode} from "@voxmate/voxmate";
 import {Activity, Orchestrator} from "./orc";
 import {RollActivity} from "./RollActivity";
+import {Rolodex} from "./rolodex";
 
 class TopActivityOrchestrator extends Orchestrator {
     private turn: any;
@@ -173,6 +174,36 @@ test("a key that comes while a screen waits for one counts, however old it is by
     phone.keys.give(phone.keys.make({...swipe(Gesture.Right), origin: Date.now() - 60_000}));
     await vi.advanceTimersByTimeAsync(0);
     expect(heard).toEqual(["Right"]);
+});
+
+class Board extends Activity<void> {
+    protected override async run(): Promise<void> {
+        const board = new Rolodex(this);
+        for (const name of ["First", "Second", "Third"])
+            board.add(name, async () => void heard.push(name));
+        await board.runBlockingLeft();
+        heard.push("left the board");
+    }
+}
+
+test("two swipes to the left in a row leave a board, also if another voxlet got a key in between", async () => {
+    await openAfter(Board);
+    await make(swipe(Gesture.Left));
+    expect(heard).toEqual([]);
+
+    phone.keys.make(letter("a"));
+    await make(swipe(Gesture.Left));
+    expect(heard).toEqual(["left the board"]);
+});
+
+test("a swipe to the left leaves no board if something else was done since the last one", async () => {
+    await openAfter(Board);
+    for (const gesture of [Gesture.Left, Gesture.Down, Gesture.Left])
+        await make(swipe(gesture));
+    expect(heard).toEqual([]);
+
+    await make(swipe(Gesture.Left));
+    expect(heard).toEqual(["left the board"]);
 });
 
 test("of two quick swipes that come together, a menu uses both", async () => {
