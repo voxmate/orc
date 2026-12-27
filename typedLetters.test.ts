@@ -25,7 +25,7 @@ const hoisted = await vi.hoisted(async () => {
             setRecordingScopingIntent: none
         },
         audio: {sound: none, haptic: none, say: (text: any) => engine.say(text)},
-        task: {hold: () => none}
+        task: {hold: () => none, delay: (ms: number) => Object.assign(new Promise(resolve => setTimeout(resolve, ms)), {cancel: none})}
     };
     return engine;
 });

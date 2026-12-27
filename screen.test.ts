@@ -90,7 +90,7 @@ const phone = await vi.hoisted(async () => {
                 return Object.assign(line, {cancel: none});
             }
         },
-        task: {hold: () => none}
+        task: {hold: () => none, delay: (ms: number) => Object.assign(new Promise(resolve => setTimeout(resolve, ms)), {cancel: none})}
     };
     return phone;
 });
