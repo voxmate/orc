@@ -159,6 +159,8 @@ class TopActivityOrchestrator extends Orchestrator {
     }
 }
 
+let voxlet: RichActivity<void> | null = null;
+
 const EVERYTHING_READ_MS = 20_000;
 const FIELDS = ["Code", "Again", "Last"];
 
@@ -217,12 +219,13 @@ async function finishSlowly(isLastFieldEmpty: boolean) {
 
 async function fillIn(keys: string[], order: number[], waitsAfter: (key: number) => boolean, field: object): Promise<string> {
     let answers: Record<string, unknown> | null | undefined;
-    void new TopActivityOrchestrator().start(class extends RichActivity<void> {
+    voxlet = new class extends RichActivity<void> {
         protected override async run(): Promise<void> {
             const fields = Object.fromEntries(FIELDS.map(name => [name, {type: "text" as const, name, require: "yes" as const, ...field}]));
             answers = await this.fillForm({prompt: "Your code", fields}) ?? null;
         }
-    }).catch(() => undefined);
+    }();
+    void new TopActivityOrchestrator().start(voxlet).catch(() => undefined);
     await pass(waitsAfter(0) ? EVERYTHING_READ_MS : 10);
 
     try {
@@ -237,13 +240,14 @@ async function fillIn(keys: string[], order: number[], waitsAfter: (key: number)
         return `${(e as Error).message}, heard ${hoisted.spoken.slice(-3).join(" | ")}`;
     }
     const wrong = hoisted.spoken.filter(line => line.includes("not set"));
-    return wrong.length ? `heard '${wrong[0]}'` : answers ? FIELDS.map(name => answers![name]).join(" ") : `${answers}`;
+    if (answers && !wrong.length) return FIELDS.map(name => answers![name]).join(" ");
+    return `${wrong[0] ?? "never sent"}, heard ${hoisted.spoken.slice(-4).join(" | ")}`;
 }
 
 async function leave() {
     for (let tries = 0; Orchestrator.global; ++tries) {
         if (tries > 100) throw new Error(`the form never closes, heard ${hoisted.spoken.slice(-3).join(" | ")}`);
-        Orchestrator.global.getTopActivity()?.end();
+        voxlet?.end();
         await pass(100);
     }
     hoisted.reset();
