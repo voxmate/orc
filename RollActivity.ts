@@ -567,23 +567,17 @@ export abstract class RollActivity<T = any> extends Activity<T> {
     protected async goto(ident: string, payload?: any, version?: number): Promise<any | undefined> {
 
         try {
-            const data = await this.leaveFor(ident, payload, version);
+            const data = await this.wrap(voxmate.system.goto(ident, payload, version));
+            this.orchestrator.comesBack();
             if (data.code === 0)
                 return data.data ?? {};
         } catch (e) {
+            this.orchestrator.comesBack();
             await this.sayWhyItDidNotOpen(ident, e);
             return undefined;
         }
 
         return null;
-    }
-
-    private async leaveFor(ident: string, payload?: any, version?: number) {
-        try {
-            return await this.wrap(voxmate.system.goto(ident, payload, version));
-        } finally {
-            this.orchestrator.comesBack();
-        }
     }
 
     protected async sayWhyItDidNotOpen(name: string, reason: any) {
