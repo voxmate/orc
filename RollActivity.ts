@@ -137,6 +137,14 @@ interface IPlaybackOptions {
     streaming?: boolean;
 }
 
+class NoSound implements IBackgroundSoundController {
+    unableToStartPlayback = true;
+
+    async stop() {}
+
+    async done() {}
+}
+
 export abstract class RollActivity<T = any> extends Activity<T> {
 
     private static _inputs: IInputMethods | null = null;
@@ -155,29 +163,18 @@ export abstract class RollActivity<T = any> extends Activity<T> {
             await this.readLong(toArray(help), {title: "Help"});
     }
 
-    async playInBackground(resource: string, options: IPlaybackOptions = {}) {
+    async playInBackground(resource: string, options: IPlaybackOptions = {}): Promise<IBackgroundSoundController> {
         const {volume = 100, autoDispose = true, skipForward = 0, streaming = false} = options;
 
         let playerId: string | null = null;
         try {
             playerId = await this.wrap(voxmate.audio.player.init(resource, streaming, true));
         } catch (e) {
-            return;
+            return new NoSound();
         }
 
-        if (!await this.wrap(voxmate.audio.player.prep(playerId!))) {
-            return new class implements IBackgroundSoundController {
-                unableToStartPlayback = true;
-
-                async stop() {
-                    //Do Nothing
-                }
-
-                async done() {
-
-                }
-            };
-        }
+        if (!await this.wrap(voxmate.audio.player.prep(playerId!)))
+            return new NoSound();
 
         await this.wrap(voxmate.audio.player.setVolume(playerId!, volume));
         if (skipForward > 0)
@@ -218,7 +215,6 @@ export abstract class RollActivity<T = any> extends Activity<T> {
         const untap = this.tapInput(() => true, ui => interrupting.resolve(ui));
         try {
             const controller = await this.playInBackground(resource, options);
-            if (!controller) return null;
             const result = await this.withCancellation(interrupting, controller.done());
             if (result.cancelled) {
                 await controller.stop();

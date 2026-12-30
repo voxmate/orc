@@ -22,6 +22,7 @@
 - Two swipes to the left in a row leave a rolodex that runs with `runBlockingLeft`, also if a key for another voxlet came in between.
 - Somebody who knows a form can type and swipe through it without waiting for anything. Every letter arrives in its field, in the right order.
 - A screen that opened another voxlet itself, such as the text field, reads itself once when that one closes. It sometimes did so twice. If your screen says only a short line after coming back, such as "Saved", let it say itself where the user is.
+- A sound that can't be loaded, for example without a connection, no longer closes your voxlet. `playInBackground` always returns a controller now. Without a sound its `unableToStartPlayback` is `true`, and `done` and `stop` return at once. If you asked whether it returned anything, ask for `unableToStartPlayback` instead.
 - `confirm` accepts a yes only after the question was read to its end. If a hasty yes does no harm, pass `{canAnswerAtOnce: true}`.
 - A tap or a swipe right that was made before a screen opened chooses nothing in it.
 
